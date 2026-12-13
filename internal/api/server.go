@@ -38,6 +38,8 @@ type WamMessenger interface {
 	WamProfilePhoto(ctx context.Context) ([]byte, error)
 	WamChatPhoto(ctx context.Context, chat string) ([]byte, error)
 	WamMedia(ctx context.Context, chat, id string) ([]byte, string, error)
+	WamNameChats(ctx context.Context, chats []*core.WamChat)
+	WamNameMessages(ctx context.Context, msgs []*core.WamMessage)
 	WamStartPairing(ctx context.Context, actor core.WamActor) error
 	WamPairPhone(ctx context.Context, actor core.WamActor, phone string) (string, error)
 	WamLogout(ctx context.Context, actor core.WamActor) error
@@ -231,6 +233,7 @@ func (s *WamServer) wamListChats(w http.ResponseWriter, r *http.Request, _ *auth
 	if chats == nil {
 		chats = []*core.WamChat{}
 	}
+	s.wa.WamNameChats(r.Context(), chats)
 	wamJSON(w, http.StatusOK, chats)
 }
 
@@ -250,6 +253,7 @@ func (s *WamServer) wamListMessages(w http.ResponseWriter, r *http.Request, _ *a
 		wamError(w, http.StatusInternalServerError, "list messages failed")
 		return
 	}
+	s.wa.WamNameMessages(r.Context(), msgs)
 	out := make([]*core.WamMessage, 0, len(msgs))
 	for _, m := range msgs {
 		out = append(out, wamPublicMessage(m))

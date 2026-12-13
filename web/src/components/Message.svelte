@@ -15,7 +15,9 @@
   import Sticker from '@lucide/svelte/icons/sticker';
   import MapPin from '@lucide/svelte/icons/map-pin';
   import Contact from '@lucide/svelte/icons/contact';
+  import X from '@lucide/svelte/icons/x';
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { wamFetchAttribution } from '$lib/api.js';
   import { wamTime, wamSenderColor, wamSenderName, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
   import { wamAlert } from '$lib/state.svelte.js';
@@ -44,6 +46,7 @@
       : ''
   );
   let mediaFailed = $state(false);
+  let viewing = $state(false); // full-size photo popup
   const showMedia = $derived(!!mediaUrl && !mediaFailed);
   // Like WhatsApp, a sticker floats without a bubble.
   const bare = $derived(showMedia && m.kind === 'sticker' && !m.quoted_id);
@@ -92,7 +95,12 @@
           onerror={() => (mediaFailed = true)}
         />
       {:else if showMedia}
-        <a href={mediaUrl} target="_blank" rel="noopener" class="-mx-1.5 mt-0.5 mb-1 block overflow-hidden rounded-xl bg-foreground/5">
+        <button
+          type="button"
+          aria-label="View photo"
+          class="-mx-1.5 mt-0.5 mb-1 block w-[calc(100%+0.75rem)] cursor-zoom-in overflow-hidden rounded-xl bg-foreground/5"
+          onclick={() => (viewing = true)}
+        >
           <img
             src={mediaUrl}
             alt={m.text || 'Photo'}
@@ -101,7 +109,7 @@
             class="max-h-80 min-h-32 w-full object-cover"
             onerror={() => (mediaFailed = true)}
           />
-        </a>
+        </button>
       {:else if kind}
         {@const Icon = kind[0]}
         <span class="mr-1 inline-flex items-center gap-1 align-[-2px] text-muted-foreground"><Icon class="size-4" />{m.text ? '' : kind[1]}</span>
@@ -167,3 +175,27 @@
     {/if}
   </div>
 </div>
+
+{#if showMedia && m.kind === 'image'}
+  <!-- Tap outside, press Esc or use the close button to dismiss. -->
+  <Dialog.Root bind:open={viewing}>
+    <Dialog.Content
+      showCloseButton={false}
+      class="w-auto max-w-[calc(100vw-1rem)] border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-[calc(100vw-4rem)]"
+    >
+      <Dialog.Title class="sr-only">{m.text || 'Photo'}</Dialog.Title>
+      <div class="relative">
+        <img src={mediaUrl} alt={m.text || 'Photo'} class="max-h-[85dvh] max-w-full rounded-lg object-contain" />
+        <Dialog.Close
+          class="absolute top-2 right-2 grid size-9 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+          aria-label="Close"
+        >
+          <X class="size-5" />
+        </Dialog.Close>
+      </div>
+      {#if m.text}
+        <p class="mt-2 text-center text-sm text-white/90">{m.text}</p>
+      {/if}
+    </Dialog.Content>
+  </Dialog.Root>
+{/if}

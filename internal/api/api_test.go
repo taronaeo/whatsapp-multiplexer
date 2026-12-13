@@ -58,6 +58,14 @@ func (f *wamFakeWA) WamMedia(_ context.Context, chat, id string) ([]byte, string
 	}
 	return nil, "", wa.WamErrNoMedia
 }
+func (f *wamFakeWA) WamNameChats(context.Context, []*core.WamChat) {}
+func (f *wamFakeWA) WamNameMessages(_ context.Context, msgs []*core.WamMessage) {
+	for _, m := range msgs {
+		if m.SenderJID == "77@s.whatsapp.net" {
+			m.SenderName = "Phone Book Name"
+		}
+	}
+}
 func (f *wamFakeWA) WamChatPhoto(_ context.Context, jid string) ([]byte, error) {
 	if jid == "1@s.whatsapp.net" {
 		return []byte("\xff\xd8\xff\xe0jpeg"), nil
