@@ -38,6 +38,7 @@ export const wamEditMessage = (jid, id, text) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'PATCH', body: { text } });
 export const wamDeleteMessage = (jid, id) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'DELETE' });
+export const wamSetModeration = (jid, enabled) => wamApi(`/api/chats/${enc(jid)}/moderation`, { method: 'PUT', body: { enabled } });
 export const wamMarkRead = (jid) => wamApi(`/api/chats/${enc(jid)}/read`, { method: 'POST' });
 export const wamFetchAttribution = (jid, id) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/attribution`);
@@ -51,6 +52,8 @@ export const wamFetchAudit = (params) => wamApi('/api/admin/audit?' + new URLSea
 export const wamVerifyAudit = () => wamApi('/api/admin/audit/verify');
 
 export const wamFetchContacts = () => wamApi('/api/contacts');
+export const wamFetchPhoneContacts = () => wamApi('/api/wa/contacts');
+export const wamFetchParticipants = (jid) => wamApi(`/api/chats/${encodeURIComponent(jid)}/participants`);
 export const wamSaveContact = (contact) => wamApi('/api/contacts', { method: 'POST', body: contact });
 export const wamDeleteContact = (jid) => wamApi(`/api/contacts/${enc(jid)}`, { method: 'DELETE' });
 export const wamImportContacts = (csv, { dryRun = false } = {}) =>

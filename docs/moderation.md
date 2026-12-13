@@ -1,6 +1,17 @@
 # Moderation
 
-The built-in `moderation` hook checks live group messages (or all messages, with `scope: "all"`) and deletes risky ones for everyone.
+The built-in `moderation` hook checks live messages in the chats where it is switched on, and deletes risky ones for everyone.
+
+## Choosing chats
+
+Admins switch moderation on or off per chat with the **shield button** in the chat header. A green shield means it is on. Non-admins see the shield only when moderation is on, and can't change it. Each switch is audited as `moderation.chat_enabled` or `moderation.chat_disabled`.
+
+Chats nobody has switched follow `moderation.scope`:
+- `selected` (default): off.
+- `groups`: on for every group.
+- `all`: on for every chat.
+
+The button only has an effect when moderation is enabled in `config.json` and has a checker configured (an endpoint, a URL blocklist or a Safe Browsing key).
 
 ## Pipeline
 

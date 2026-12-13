@@ -8,7 +8,8 @@
   import { wamAlert } from '$lib/state.svelte.js';
 
   // contact: null to add, or the contact being edited.
-  let { open = $bindable(false), contact = null } = $props();
+  // prefill: values for a new contact (e.g. saving one from the phone).
+  let { open = $bindable(false), contact = null, prefill = null } = $props();
 
   let form = $state({ phone: '', name: '', notes: '' });
   let error = $state('');
@@ -18,7 +19,9 @@
     if (open) {
       form = contact
         ? { phone: '+' + contact.phone, name: contact.name, notes: contact.notes || '' }
-        : { phone: '', name: '', notes: '' };
+        : prefill
+          ? { phone: '+' + prefill.phone, name: prefill.name, notes: '' }
+          : { phone: '', name: '', notes: '' };
       error = '';
     }
   });

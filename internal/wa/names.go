@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ type wamNames struct {
 	mu    sync.Mutex
 	saved map[string]string // address-book (or verified business) names
 	push  map[string]string // names people chose for themselves
+	lids  map[string]string // private ID digits -> phone digits
 	at    time.Time
 	dirty bool
 }
@@ -65,7 +67,17 @@ FROM whatsmeow_contacts c LEFT JOIN whatsmeow_lid_map l ON c.their_jid = l.lid |
 			push[jid] = pushName
 		}
 	}
-	n.saved, n.push, n.at, n.dirty = saved, push, time.Now(), false
+	lids := map[string]string{}
+	if lrows, err := c.store.DB.QueryContext(ctx, `SELECT lid, pn FROM whatsmeow_lid_map`); err == nil {
+		for lrows.Next() {
+			var lid, pn string
+			if lrows.Scan(&lid, &pn) == nil {
+				lids[lid] = pn
+			}
+		}
+		lrows.Close()
+	}
+	n.saved, n.push, n.lids, n.at, n.dirty = saved, push, lids, time.Now(), false
 	return saved, push
 }
 
@@ -89,6 +101,7 @@ func (c *WamClient) WamContactName(ctx context.Context, jid string) string {
 // WamNameChats applies phone contact names to 1:1 chats.
 func (c *WamClient) WamNameChats(ctx context.Context, chats []*core.WamChat) {
 	for _, ch := range chats {
+		ch.LastMsgText = c.wamReplaceMentions(ctx, ch.LastMsgText)
 		if !ch.IsGroup {
 			if name := c.WamContactName(ctx, ch.JID); name != "" {
 				ch.Name = name
@@ -100,6 +113,9 @@ func (c *WamClient) WamNameChats(ctx context.Context, chats []*core.WamChat) {
 // WamNameMessages applies phone contact names to message senders.
 func (c *WamClient) WamNameMessages(ctx context.Context, msgs []*core.WamMessage) {
 	for _, m := range msgs {
+		if strings.ContainsAny(m.Text+m.QuotedText, "@＠") {
+			m.Mentions = c.wamMentionsIn(ctx, m.Text, m.QuotedText)
+		}
 		if !m.FromMe && m.SenderJID != "" {
 			if name := c.WamContactName(ctx, m.SenderJID); name != "" {
 				m.SenderName = name
@@ -115,4 +131,23 @@ func wamFirstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// WamPhoneContacts lists the people saved in the linked phone's address book
+// (as synced by WhatsApp), sorted by name. People known only by their own
+// WhatsApp name are not included.
+func (c *WamClient) WamPhoneContacts(ctx context.Context) []core.WamContact {
+	saved, _ := c.wamNamesLoad(ctx)
+	out := make([]core.WamContact, 0, len(saved))
+	for jid, name := range saved {
+		user, ok := strings.CutSuffix(jid, "@"+types.DefaultUserServer)
+		if !ok || user == "" {
+			continue // still known only by a private ID
+		}
+		out = append(out, core.WamContact{JID: jid, Phone: user, Name: name})
+	}
+	slices.SortFunc(out, func(a, b core.WamContact) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out
 }

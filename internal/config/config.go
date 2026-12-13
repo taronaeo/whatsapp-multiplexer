@@ -66,7 +66,7 @@ type WamAuthz struct {
 
 type WamModeration struct {
 	Enabled            bool     `json:"enabled"`
-	Scope              string   `json:"scope"`    // "groups" (default) or "all"
+	Scope              string   `json:"scope"`    // "selected" (default: only chats switched on), "groups" or "all"
 	Provider           string   `json:"provider"` // "ollama" or "openai"
 	Endpoint           string   `json:"endpoint"`
 	Model              string   `json:"model"`
@@ -141,7 +141,7 @@ func (c *WamConfig) wamApplyDefaults() {
 	}
 	m := &c.Moderation
 	if m.Scope == "" {
-		m.Scope = "groups"
+		m.Scope = "selected"
 	}
 	if m.Provider == "" {
 		m.Provider = "ollama"
@@ -225,8 +225,8 @@ func (c *WamConfig) WamValidate() error {
 		}
 	}
 	m := c.Moderation
-	if m.Scope != "groups" && m.Scope != "all" {
-		errs = append(errs, errors.New(`moderation.scope must be "groups" or "all"`))
+	if m.Scope != "selected" && m.Scope != "groups" && m.Scope != "all" {
+		errs = append(errs, errors.New(`moderation.scope must be "selected", "groups" or "all"`))
 	}
 	if m.FailMode != "open" && m.FailMode != "closed" {
 		errs = append(errs, errors.New(`moderation.fail_mode must be "open" or "closed"`))
@@ -261,6 +261,22 @@ func wamContains(list []string, v string) bool {
 		if s == v {
 			return true
 		}
+	}
+	return false
+}
+
+// WamActive reports whether moderation is on and has at least one checker configured.
+func (m WamModeration) WamActive() bool {
+	return m.Enabled && (m.Endpoint != "" || len(m.URLBlocklist) > 0 || m.SafeBrowsingKeyEnv != "")
+}
+
+// WamDefaultFor is whether a chat is moderated when nobody has switched it on or off.
+func (m WamModeration) WamDefaultFor(isGroup bool) bool {
+	switch m.Scope {
+	case "all":
+		return true
+	case "groups":
+		return isGroup
 	}
 	return false
 }

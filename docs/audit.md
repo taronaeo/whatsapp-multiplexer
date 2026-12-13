@@ -19,6 +19,7 @@ Every action is written to `wam_audit_log`, an append-only table.
 | `chat.read` | email or hook | chat | Number of messages marked read |
 | `wa.pairing_started`, `wa.pair_phone_requested`, `wa.paired`, `wa.pairing_ended`, `wa.logout`, `wa.logged_out` | admin email or system | JID | Linking lifecycle |
 | `hook.error` / `hook.timeout` / `hook.dropped` | hook | `chat/msgid` | |
+| `moderation.chat_enabled`, `moderation.chat_disabled` | admin email | chat JID | An admin switched AI moderation for a chat |
 | `moderation.flagged`, `moderation.revoked`, `moderation.flagged_no_admin`, `moderation.revoke_failed`, `moderation.error`, `moderation.review` | `hook:moderation` | `chat/msgid` | See [moderation.md](moderation.md) |
 | `contacts.imported` | admin email | | Created, updated and skipped counts |
 | `contacts.saved` / `contacts.deleted` | admin email | contact JID | Name; whether the save created a new contact |

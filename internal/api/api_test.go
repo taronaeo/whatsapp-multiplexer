@@ -66,6 +66,12 @@ func (f *wamFakeWA) WamNameMessages(_ context.Context, msgs []*core.WamMessage) 
 		}
 	}
 }
+func (f *wamFakeWA) WamPhoneContacts(context.Context) []core.WamContact {
+	return []core.WamContact{{JID: "77@s.whatsapp.net", Phone: "+77", Name: "Phone Book Name"}}
+}
+func (f *wamFakeWA) WamGroupParticipants(_ context.Context, chat string) ([]core.WamParticipant, error) {
+	return []core.WamParticipant{{Token: "77", JID: "77@s.whatsapp.net", Phone: "77", Name: "Phone Book Name"}}, nil
+}
 func (f *wamFakeWA) WamChatPhoto(_ context.Context, jid string) ([]byte, error) {
 	if jid == "1@s.whatsapp.net" {
 		return []byte("\xff\xd8\xff\xe0jpeg"), nil
@@ -278,6 +284,21 @@ func TestWamAPIProfile(t *testing.T) {
 	}
 	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", "", "", false); r.Code != 401 {
 		t.Fatalf("unauthenticated media = %d", r.Code)
+	}
+	if r := wamDo(h, "GET", "/api/wa/contacts", "user", "", false); r.Code != 200 || !strings.Contains(r.Body.String(), "Phone Book Name") {
+		t.Fatalf("phone contacts = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "GET", "/api/chats/123@g.us/participants", "user", "", false); r.Code != 200 || !strings.Contains(r.Body.String(), `"token":"77"`) {
+		t.Fatalf("participants = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "PUT", "/api/chats/123@g.us/moderation", "user", `{"enabled":true}`, true); r.Code != 403 {
+		t.Fatalf("non-admin moderation switch = %d", r.Code)
+	}
+	if r := wamDo(h, "PUT", "/api/chats/123@g.us/moderation", "admin", `{"enabled":true}`, true); r.Code != 200 || !strings.Contains(r.Body.String(), `"moderation":true`) {
+		t.Fatalf("moderation on = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "PUT", "/api/chats/123@g.us/moderation", "admin", `{}`, true); r.Code != 400 {
+		t.Fatalf("missing enabled = %d", r.Code)
 	}
 	// Linking stays admin-only.
 	for _, p := range []string{"/api/admin/wa/pair", "/api/admin/wa/logout"} {

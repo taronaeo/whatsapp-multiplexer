@@ -31,25 +31,42 @@ var WamSystemActor = WamActor{}
 
 // WamMessage is our normalised view of a WhatsApp message.
 type WamMessage struct {
-	ChatJID    string     `json:"chat_jid"`
-	ID         string     `json:"id"`
-	SenderJID  string     `json:"sender_jid"`
-	SenderName string     `json:"sender_name"`
-	FromMe     bool       `json:"from_me"`
-	IsGroup    bool       `json:"is_group"`
-	Timestamp  time.Time  `json:"timestamp"`
-	Kind       string     `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
-	Text       string     `json:"text"`
-	QuotedID   string     `json:"quoted_id,omitempty"`
-	QuotedText string     `json:"quoted_text,omitempty"`
-	Status     string     `json:"status,omitempty"` // for from_me: sent, delivered, read
-	Read       bool       `json:"read"`
-	EditedAt   *time.Time `json:"edited_at,omitempty"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
-	RevokedBy  string     `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
-	SentBy     string     `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
-	HasMedia   bool       `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
-	Media      []byte     `json:"-"`                    // serialized WhatsApp media message (download keys)
+	ChatJID    string       `json:"chat_jid"`
+	ID         string       `json:"id"`
+	SenderJID  string       `json:"sender_jid"`
+	SenderName string       `json:"sender_name"`
+	FromMe     bool         `json:"from_me"`
+	IsGroup    bool         `json:"is_group"`
+	Timestamp  time.Time    `json:"timestamp"`
+	Kind       string       `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
+	Text       string       `json:"text"`
+	QuotedID   string       `json:"quoted_id,omitempty"`
+	QuotedText string       `json:"quoted_text,omitempty"`
+	Status     string       `json:"status,omitempty"` // for from_me: sent, delivered, read
+	Read       bool         `json:"read"`
+	EditedAt   *time.Time   `json:"edited_at,omitempty"`
+	RevokedAt  *time.Time   `json:"revoked_at,omitempty"`
+	RevokedBy  string       `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
+	SentBy     string       `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
+	HasMedia   bool         `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
+	Media      []byte       `json:"-"`                    // serialized WhatsApp media message (download keys)
+	Mentions   []WamMention `json:"mentions,omitempty"`   // @mentions in Text/QuotedText, resolved for display
+}
+
+// WamMention resolves an "@<number>" token in message text to a person.
+type WamMention struct {
+	Token string `json:"token"`          // the digits after @ in the text (phone number or private ID)
+	JID   string `json:"jid"`            // phone-number JID when known
+	Name  string `json:"name,omitempty"` // name from the linked phone, if any
+}
+
+// WamParticipant is a group member, for the @mention picker.
+type WamParticipant struct {
+	Token   string `json:"token"`           // digits to put after @ when mentioning them
+	JID     string `json:"jid"`             // phone-number JID when known, else their private ID
+	Phone   string `json:"phone,omitempty"` // digits, when known
+	Name    string `json:"name,omitempty"`
+	IsAdmin bool   `json:"is_admin,omitempty"`
 }
 
 // WamChat is a conversation in the chat list.
@@ -61,6 +78,9 @@ type WamChat struct {
 	LastMsgText   string    `json:"last_msg_text"`
 	LastMsgFromMe bool      `json:"last_msg_from_me"`
 	Unread        int       `json:"unread"`
+	// Moderation is the chat's AI moderation switch: nil means the default
+	// from moderation.scope in the config.
+	Moderation *bool `json:"moderation"`
 }
 
 // WamContact is an organisation-maintained address book entry. Its name is
