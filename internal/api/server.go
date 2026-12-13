@@ -40,6 +40,8 @@ type WamMessenger interface {
 	WamMedia(ctx context.Context, chat, id string) ([]byte, string, error)
 	WamNameChats(ctx context.Context, chats []*core.WamChat)
 	WamNameMessages(ctx context.Context, msgs []*core.WamMessage)
+	WamPhoneContacts(ctx context.Context) []core.WamContact
+	WamGroupParticipants(ctx context.Context, chat string) ([]core.WamParticipant, error)
 	WamStartPairing(ctx context.Context, actor core.WamActor) error
 	WamPairPhone(ctx context.Context, actor core.WamActor, phone string) (string, error)
 	WamLogout(ctx context.Context, actor core.WamActor) error
@@ -93,6 +95,9 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("GET /api/chats/{jid}/messages/{id}/media", s.wamUser(s.wamMessageMedia))
 
 	mux.Handle("GET /api/contacts", s.wamUser(s.wamListContacts))
+	mux.Handle("GET /api/wa/contacts", s.wamUser(s.wamPhoneContacts))
+	mux.Handle("GET /api/chats/{jid}/participants", s.wamUser(s.wamParticipants))
+	mux.Handle("PUT /api/chats/{jid}/moderation", s.wamAdmin(s.wamSetModeration))
 	mux.Handle("POST /api/contacts", s.wamAdmin(s.wamSaveContact))
 	mux.Handle("POST /api/contacts/import", s.wamAdmin(s.wamImportContacts))
 	mux.Handle("DELETE /api/contacts/{jid}", s.wamAdmin(s.wamDeleteContact))
@@ -215,8 +220,10 @@ func wamChatParam(r *http.Request) string {
 // ---- handlers ----
 
 func (s *WamServer) wamPublicConfig(w http.ResponseWriter, _ *http.Request) {
-	wamJSON(w, http.StatusOK, map[string]string{
+	wamJSON(w, http.StatusOK, map[string]any{
 		"org_name": s.cfg.Org.Name, "logo_url": s.cfg.Org.LogoURL, "provider_name": s.cfg.OIDC.ProviderName,
+		// The chat header's moderation switch: whether it does anything, and what unset chats default to.
+		"moderation_active": s.cfg.Moderation.WamActive(), "moderation_scope": s.cfg.Moderation.Scope,
 	})
 }
 
@@ -405,6 +412,54 @@ func (s *WamServer) wamMessageMedia(w http.ResponseWriter, r *http.Request, _ *a
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
 	w.Write(data)
+}
+
+// wamPhoneContacts lists the contacts saved on the linked phone (read-only).
+func (s *WamServer) wamPhoneContacts(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	wamJSON(w, http.StatusOK, s.wa.WamPhoneContacts(r.Context()))
+}
+
+// wamParticipants lists a group's members for the @mention picker.
+func (s *WamServer) wamParticipants(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	list, err := s.wa.WamGroupParticipants(r.Context(), wamChatParam(r))
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, list)
+}
+
+// wamSetModeration switches AI moderation on or off for one chat (admins only).
+func (s *WamServer) wamSetModeration(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := wamDecode(r, &body); err != nil || body.Enabled == nil {
+		wamError(w, http.StatusBadRequest, `body must be {"enabled": true|false}`)
+		return
+	}
+	jid := wamChatParam(r)
+	if !strings.HasSuffix(jid, "@g.us") && !strings.HasSuffix(jid, "@s.whatsapp.net") && !strings.HasSuffix(jid, "@lid") {
+		wamError(w, http.StatusBadRequest, "invalid chat")
+		return
+	}
+	if err := s.store.WamSetChatModeration(r.Context(), jid, *body.Enabled); err != nil {
+		wamError(w, http.StatusInternalServerError, "saving the setting failed")
+		return
+	}
+	action := "moderation.chat_disabled"
+	if *body.Enabled {
+		action = "moderation.chat_enabled"
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), action, jid, nil)
+	chat, err := s.store.WamGetChat(r.Context(), jid)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "reading the chat failed")
+		return
+	}
+	s.wa.WamNameChats(r.Context(), []*core.WamChat{chat})
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtChatUpdated, Data: chat})
+	wamJSON(w, http.StatusOK, chat)
 }
 
 func (s *WamServer) wamPair(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {

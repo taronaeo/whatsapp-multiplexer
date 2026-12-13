@@ -77,6 +77,7 @@ func (c *WamClient) WamSendText(ctx context.Context, actor core.WamActor, chat, 
 	if err := c.wamReady(); err != nil {
 		return nil, err
 	}
+	text, mentioned := c.wamMentionContext(ctx, jid, text)
 	msg := &waE2E.Message{Conversation: proto.String(text)}
 	var quotedText string
 	if quotedID != "" {
@@ -96,6 +97,7 @@ func (c *WamClient) WamSendText(ctx context.Context, actor core.WamActor, chat, 
 		}
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}
 	}
+	msg = wamWithMentions(msg, mentioned)
 	cli := c.wamClient()
 	resp, err := cli.SendMessage(ctx, jid, msg)
 	if err != nil {
@@ -111,7 +113,8 @@ func (c *WamClient) WamSendText(ctx context.Context, actor core.WamActor, chat, 
 	if _, err := c.store.WamUpsertMessage(ctx, m); err != nil {
 		c.log.Error("store sent message", "err", err)
 	}
-	c.wamRecord(ctx, actor, "send", chat, resp.ID, text, map[string]any{"length": len(text), "quoted_id": quotedID})
+	c.wamRecord(ctx, actor, "send", chat, resp.ID, text, map[string]any{"length": len(text), "quoted_id": quotedID, "mentions": len(mentioned)})
+	m.Mentions = c.wamMentionsIn(ctx, m.Text, m.QuotedText)
 	c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageNew, Data: m})
 	c.wamPublishChat(ctx, chat)
 	return m, nil

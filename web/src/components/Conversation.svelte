@@ -2,10 +2,13 @@
   import { tick } from 'svelte';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Lock from '@lucide/svelte/icons/lock';
+  import Shield from '@lucide/svelte/icons/shield';
+  import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import { Button } from '$lib/components/ui/button/index.js';
   import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
   import { wamState, wamOpenChat, wamLoadOlder, wamAlert } from '$lib/state.svelte.js';
-  import { wamSendText, wamEditMessage, wamDeleteMessage } from '$lib/api.js';
+  import { wamSendText, wamEditMessage, wamDeleteMessage, wamSetModeration } from '$lib/api.js';
+  import { cn } from '$lib/utils.js';
   import { wamChatTitle, wamContactFor, wamDayLabel, wamJidLabel, wamSenderName } from '$lib/format.js';
   import Avatar from './Avatar.svelte';
   import Message from './Message.svelte';
@@ -84,6 +87,49 @@
     }
   }
 
+  // ---- AI moderation switch (admins toggle it; everyone sees when it is on) ----
+  const isAdmin = $derived(!!wamState.me?.is_admin);
+  const modActive = $derived(!!wamState.config?.moderation_active);
+  const modOn = $derived.by(() => {
+    if (chat.moderation !== null && chat.moderation !== undefined) return chat.moderation;
+    const scope = wamState.config?.moderation_scope;
+    return scope === 'all' || (scope === 'groups' && chat.is_group);
+  });
+  let modSaving = $state(false);
+
+  async function wamToggleModeration() {
+    if (!modActive) {
+      return wamAlert('AI moderation isn’t set up on this server yet (see "moderation" in config.json).', 'error');
+    }
+    modSaving = true;
+    try {
+      const updated = await wamSetModeration(jid, !modOn);
+      const i = wamState.chats.findIndex((c) => c.jid === jid);
+      if (i >= 0) wamState.chats[i] = { ...wamState.chats[i], moderation: updated.moderation };
+      wamAlert(
+        updated.moderation
+          ? chat.is_group
+            ? 'AI moderation is on. The shared number must be a group admin to delete other people’s messages.'
+            : 'AI moderation is on for this chat.'
+          : 'AI moderation is off for this chat.'
+      );
+    } catch (e) {
+      wamAlert(e.message, 'error');
+    } finally {
+      modSaving = false;
+    }
+  }
+
+  // Messages grouped by day, so each day's date label sticks only while that day is on screen.
+  const days = $derived.by(() => {
+    const out = [];
+    messages.forEach((m, i) => {
+      if (wamShowDay(i)) out.push({ key: m.id, label: wamDayLabel(m.timestamp), items: [] });
+      out.at(-1).items.push({ m, i });
+    });
+    return out;
+  });
+
   function wamShowDay(i) {
     if (i === 0) return true;
     return new Date(messages[i - 1].timestamp).toDateString() !== new Date(messages[i].timestamp).toDateString();
@@ -100,6 +146,24 @@
       <div class="truncate font-semibold">{wamChatTitle(chat)}</div>
       <div class="truncate text-xs text-muted-foreground">{subtitle}</div>
     </div>
+    {#if isAdmin}
+      <Button
+        variant="ghost"
+        size="icon-lg"
+        class={cn('shrink-0 rounded-full', modActive && modOn ? 'bg-brand-soft text-brand-text hover:bg-brand-soft hover:text-brand-text dark:hover:bg-brand-soft' : 'text-muted-foreground')}
+        aria-label={modOn && modActive ? 'AI moderation is on. Turn off' : 'Turn on AI moderation'}
+        aria-pressed={modActive && modOn}
+        title={modActive ? (modOn ? 'AI moderation: on (click to turn off)' : 'AI moderation: off (click to turn on)') : 'AI moderation isn’t set up on this server'}
+        disabled={modSaving}
+        onclick={wamToggleModeration}
+      >
+        {#if modActive && modOn}<ShieldCheck class="size-5" />{:else}<Shield class="size-5" />{/if}
+      </Button>
+    {:else if modActive && modOn}
+      <span class="grid size-9 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-text" title="AI moderation is on for this chat" aria-label="AI moderation is on">
+        <ShieldCheck class="size-5" />
+      </span>
+    {/if}
   </header>
 
   <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-3 md:px-[6%]" bind:this={scroller} onscroll={wamOnScroll}>
@@ -109,12 +173,12 @@
         Messages are end-to-end encrypted between WhatsApp and this server. Staff attribution is kept internally and never sent to WhatsApp.
       </div>
     {/if}
-    {#each messages as m, i (m.id)}
-      {#if wamShowDay(i)}
+    {#each days as day (day.key)}
+      <div class="flex flex-col gap-0.5">
         <div class="sticky top-0 z-10 my-2 flex justify-center">
-          <span class="rounded-md bg-background/90 px-3 py-1 text-xs font-medium shadow-xs backdrop-blur">{wamDayLabel(m.timestamp)}</span>
+          <span class="rounded-md bg-background/90 px-3 py-1 text-xs font-medium shadow-xs backdrop-blur">{day.label}</span>
         </div>
-      {/if}
+      {#each day.items as { m, i } (m.id)}
       <Message
         {m}
         showSender={chat.is_group && !m.from_me && (i === 0 || messages[i - 1].sender_jid !== m.sender_jid || wamShowDay(i))}
@@ -123,10 +187,14 @@
         onDelete={(msg) => (pendingDelete = msg)}
         canModerate={chat.is_group}
       />
+      {/each}
+      </div>
     {/each}
   </div>
 
   <Composer
+    chatJid={jid}
+    isGroup={!!chat?.is_group}
     {replyTo}
     {editing}
     disabled={wamState.waStatus?.state !== 'connected'}

@@ -24,7 +24,7 @@
   },
   "moderation": {
     "enabled": false,
-    "scope": "groups",
+    "scope": "selected",
     "provider": "ollama",
     "endpoint": "http://10.0.0.5:11434",
     "model": "granite3-guardian:2b",

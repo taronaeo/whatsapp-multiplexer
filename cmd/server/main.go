@@ -75,7 +75,7 @@ func wamRun(cfgPath string) error {
 
 	dispatcher := hooks.WamNewDispatcher(waClient, auditor, hub, log,
 		cfg.Hooks.Workers, cfg.Hooks.QueueSize, time.Duration(cfg.Hooks.TimeoutMS)*time.Millisecond)
-	if err := wamRegisterHooks(cfg, dispatcher); err != nil {
+	if err := wamRegisterHooks(cfg, st, dispatcher); err != nil {
 		return err
 	}
 	waClient.WamSetIncomingHandler(dispatcher.WamDispatch)
@@ -120,12 +120,13 @@ func wamRun(cfgPath string) error {
 }
 
 // wamRegisterHooks is where message hooks are wired in. Add your own here.
-func wamRegisterHooks(cfg *config.WamConfig, d *hooks.WamDispatcher) error {
+func wamRegisterHooks(cfg *config.WamConfig, st *store.WamStore, d *hooks.WamDispatcher) error {
 	modHook, err := moderation.WamNewFromConfig(cfg.Moderation)
 	if err != nil {
 		return err
 	}
 	if modHook != nil {
+		modHook.WamWithChatSettings(st.WamChatModeration) // per-chat switch in the chat header
 		if err := d.WamRegisterHook(modHook); err != nil {
 			return err
 		}

@@ -3,6 +3,7 @@
 package moderation
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -18,8 +19,28 @@ import (
 const WamHookName = "moderation"
 
 type WamModerationHook struct {
-	cfg       config.WamModeration
-	moderator mod.WamModerator
+	cfg         config.WamModeration
+	moderator   mod.WamModerator
+	chatSetting func(ctx context.Context, chatJID string) (*bool, error)
+}
+
+// WamWithChatSettings lets admins switch moderation on or off per chat (from
+// the chat header). A chat that was never switched follows moderation.scope.
+func (h *WamModerationHook) WamWithChatSettings(fn func(ctx context.Context, chatJID string) (*bool, error)) *WamModerationHook {
+	h.chatSetting = fn
+	return h
+}
+
+// wamOnFor reports whether a chat is moderated.
+func (h *WamModerationHook) wamOnFor(chatJID string, isGroup bool) bool {
+	if h.chatSetting != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if on, err := h.chatSetting(ctx, chatJID); err == nil && on != nil {
+			return *on
+		}
+	}
+	return h.cfg.WamDefaultFor(isGroup)
 }
 
 // WamNewFromConfig builds the hook from config. It returns nil when moderation
@@ -69,10 +90,7 @@ func (h *WamModerationHook) WamMatch(msg *hooks.WamMessage) bool {
 	if msg.FromMe || msg.RevokedAt != nil || msg.Text == "" {
 		return false
 	}
-	if h.cfg.Scope == "groups" && !msg.IsGroup {
-		return false
-	}
-	return true
+	return h.wamOnFor(msg.ChatJID, msg.IsGroup)
 }
 
 func wamSHA(s string) string {

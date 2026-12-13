@@ -79,3 +79,28 @@ export function wamAvatarColors(jid) {
   for (const c of jid || '') h = (h * 31 + c.charCodeAt(0)) | 0;
   return avatarPalette[Math.abs(h) % avatarPalette.length];
 }
+
+// WhatsApp writes a mention as "@" + a number or private ID (sometimes a full-width "＠").
+const WAM_MENTION_RE = /[@＠](\d{5,20})/g;
+
+// wamMentionLabel names a mentioned person: organisation contact, then the phone's name, then the number.
+export function wamMentionLabel(mention) {
+  return wamContactFor(mention.jid)?.name || mention.name || wamJidLabel(mention.jid);
+}
+
+// wamTextParts splits message text into plain strings and resolved @mentions.
+export function wamTextParts(text, mentions) {
+  if (!text || !mentions?.length) return [{ text: text || '' }];
+  const byToken = Object.fromEntries(mentions.map((m) => [m.token, m]));
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(WAM_MENTION_RE)) {
+    const mention = byToken[match[1]];
+    if (!mention) continue;
+    if (match.index > last) parts.push({ text: text.slice(last, match.index) });
+    parts.push({ mention: '@' + wamMentionLabel(mention) });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last) });
+  return parts;
+}

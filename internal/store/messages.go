@@ -148,7 +148,7 @@ func (s *WamStore) WamListChats(ctx context.Context, limit int) ([]*core.WamChat
 
 func (s *WamStore) wamQueryChats(ctx context.Context, tail string, args ...any) ([]*core.WamChat, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me,
+SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me, c.moderation,
 	(SELECT COUNT(*) FROM wam_messages m WHERE m.chat_jid = c.jid AND m.from_me = 0 AND m.is_read = 0 AND m.revoked_at IS NULL)
 FROM wam_chats c `+tail, args...)
 	if err != nil {
@@ -159,8 +159,12 @@ FROM wam_chats c `+tail, args...)
 	for rows.Next() {
 		var c core.WamChat
 		var last int64
-		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &c.Unread); err != nil {
+		var mod sql.NullBool
+		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread); err != nil {
 			return nil, err
+		}
+		if mod.Valid {
+			c.Moderation = &mod.Bool
 		}
 		c.LastMsgAt = wamFromMillis(last)
 		out = append(out, &c)
@@ -370,4 +374,26 @@ func (s *WamStore) WamSetUnreadLatest(ctx context.Context, chatJID string, n int
 	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET is_read = 0 WHERE chat_jid = ? AND id IN (
 	SELECT id FROM wam_messages WHERE chat_jid = ? AND from_me = 0 ORDER BY ts DESC LIMIT ?)`, chatJID, chatJID, n)
 	return err
+}
+
+// WamSetChatModeration turns AI moderation on or off for one chat.
+func (s *WamStore) WamSetChatModeration(ctx context.Context, jid string, on bool) error {
+	if err := wamEnsureChat(ctx, s.DB, jid, strings.HasSuffix(jid, "@g.us")); err != nil {
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE wam_chats SET moderation = ? WHERE jid = ?`, on, jid)
+	return err
+}
+
+// WamChatModeration returns a chat's moderation switch, or nil when it was never set.
+func (s *WamStore) WamChatModeration(ctx context.Context, jid string) (*bool, error) {
+	var mod sql.NullBool
+	err := s.DB.QueryRowContext(ctx, `SELECT moderation FROM wam_chats WHERE jid = ?`, jid).Scan(&mod)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !mod.Valid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &mod.Bool, nil
 }

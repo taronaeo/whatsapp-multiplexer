@@ -152,6 +152,8 @@ CREATE TABLE wam_media (
 	PRIMARY KEY (chat_jid, id)
 );
 `,
+	// v5: per-chat AI moderation switch (NULL = config default).
+	`ALTER TABLE wam_chats ADD COLUMN moderation INTEGER;`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

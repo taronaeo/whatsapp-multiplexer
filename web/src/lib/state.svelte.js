@@ -1,6 +1,6 @@
 // Global app state (Svelte 5 runes) and the reducers that apply server events to it.
 import { toast } from 'svelte-sonner';
-import { wamFetchChats, wamFetchContacts, wamFetchMessages, wamFetchWAProfile, wamMarkRead } from './api.js';
+import { wamFetchChats, wamFetchContacts, wamFetchPhoneContacts, wamFetchMessages, wamFetchWAProfile, wamMarkRead } from './api.js';
 
 export const wamState = $state({
   me: null,
@@ -8,6 +8,7 @@ export const wamState = $state({
   chats: [],
   contacts: [], // organisation address book, sorted by name
   contactsByJid: {}, // jid -> contact
+  phoneContacts: [], // saved in the linked phone's address book (read-only)
   activeJid: null,
   messages: {}, // jid -> array (oldest first)
   hasMore: {}, // jid -> bool
@@ -35,6 +36,10 @@ export async function wamLoadChats() {
 
 export async function wamLoadProfile() {
   wamState.waProfile = await wamFetchWAProfile();
+}
+
+export async function wamLoadPhoneContacts() {
+  wamState.phoneContacts = await wamFetchPhoneContacts();
 }
 
 export async function wamLoadContacts() {

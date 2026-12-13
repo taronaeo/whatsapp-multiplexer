@@ -205,6 +205,9 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		defer c.wamMergeLIDs()
 	}
 	if live {
+		if strings.ContainsAny(m.Text+m.QuotedText, "@＠") {
+			m.Mentions = c.wamMentionsIn(ctx, m.Text, m.QuotedText)
+		}
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageNew, Data: m})
 		c.wamPublishChat(ctx, chatStr)
 		c.wamDispatch(m)

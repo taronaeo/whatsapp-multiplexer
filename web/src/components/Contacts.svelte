@@ -7,11 +7,13 @@
   import MessageCircle from '@lucide/svelte/icons/message-circle';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
+  import Smartphone from '@lucide/svelte/icons/smartphone';
+  import BookmarkPlus from '@lucide/svelte/icons/bookmark-plus';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
-  import { wamState, wamMessageContact, wamAlert } from '$lib/state.svelte.js';
+  import { wamState, wamMessageContact, wamAlert, wamLoadPhoneContacts } from '$lib/state.svelte.js';
   import { wamDeleteContact } from '$lib/api.js';
   import { wamJidLabel } from '$lib/format.js';
   import Avatar from './Avatar.svelte';
@@ -26,11 +28,24 @@
 
   const isAdmin = $derived(!!wamState.me?.is_admin);
 
+  // Organisation contacts first; people saved only on the linked phone are added
+  // (read-only) so the list matches what staff see in chats.
+  $effect(() => {
+    wamLoadPhoneContacts().catch(() => {});
+  });
+  let prefill = $state(null);
+  const all = $derived.by(() => {
+    const fromPhone = wamState.phoneContacts
+      .filter((c) => !wamState.contactsByJid[c.jid])
+      .map((c) => ({ ...c, fromPhone: true }));
+    return [...wamState.contacts, ...fromPhone].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  });
+
   const visible = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return wamState.contacts;
+    if (!q) return all;
     const digits = q.replace(/\D/g, '');
-    return wamState.contacts.filter(
+    return all.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         (digits && c.phone.includes(digits)) ||
@@ -52,6 +67,14 @@
 
   function wamEdit(c) {
     editing = c;
+    prefill = null;
+    editOpen = true;
+  }
+
+  // Copy a phone contact into the organisation's contacts (to add notes, or keep it if the phone changes).
+  function wamSaveFromPhone(c) {
+    editing = null;
+    prefill = c;
     editOpen = true;
   }
 
@@ -98,6 +121,7 @@
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium">{c.name}</div>
                 <div class="truncate text-sm text-muted-foreground">
+                  {#if c.fromPhone}<Smartphone class="mr-0.5 inline size-3.5 align-[-2px]" aria-label="Saved on the phone" />{/if}
                   <span class="tabular-nums">{wamJidLabel(c.jid)}</span>{#if c.notes}{' · '}{c.notes}{/if}
                 </div>
               </div>
@@ -113,9 +137,13 @@
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Content align="end" class="w-44">
                   <DropdownMenu.Item onSelect={() => wamMessageContact(c.jid)}><MessageCircle /> Message</DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => wamEdit(c)}><Pencil /> Edit</DropdownMenu.Item>
-                  <DropdownMenu.Separator />
-                  <DropdownMenu.Item variant="destructive" onSelect={() => (pendingDelete = c)}><Trash2 /> Delete</DropdownMenu.Item>
+                  {#if c.fromPhone}
+                    <DropdownMenu.Item onSelect={() => wamSaveFromPhone(c)}><BookmarkPlus /> Save to contacts</DropdownMenu.Item>
+                  {:else}
+                    <DropdownMenu.Item onSelect={() => wamEdit(c)}><Pencil /> Edit</DropdownMenu.Item>
+                    <DropdownMenu.Separator />
+                    <DropdownMenu.Item variant="destructive" onSelect={() => (pendingDelete = c)}><Trash2 /> Delete</DropdownMenu.Item>
+                  {/if}
                 </DropdownMenu.Content>
               </DropdownMenu.Root>
             {/if}
@@ -124,7 +152,7 @@
       </ul>
     {:else}
       <div class="mx-auto max-w-sm px-6 py-16 text-center">
-        {#if wamState.contacts.length}
+        {#if all.length}
           <p class="text-sm text-muted-foreground">No contacts match “{query}”.</p>
         {:else}
           <div class="mx-auto mb-4 grid size-16 place-items-center rounded-full bg-brand-soft text-brand-text"><Users class="size-8" /></div>
@@ -143,7 +171,7 @@
 
 {#if isAdmin}
   <ImportDialog bind:open={importOpen} />
-  <ContactDialog bind:open={editOpen} contact={editing} />
+  <ContactDialog bind:open={editOpen} contact={editing} {prefill} />
   <AlertDialog.Root open={!!pendingDelete} onOpenChange={(o) => !o && (pendingDelete = null)}>
     <AlertDialog.Content>
       <AlertDialog.Header>

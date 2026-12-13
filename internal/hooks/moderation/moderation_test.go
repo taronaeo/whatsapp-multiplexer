@@ -157,3 +157,31 @@ func wamHas(list []string, s string) bool {
 	}
 	return false
 }
+
+func TestWamModerationPerChat(t *testing.T) {
+	on, off := true, false
+	settings := map[string]*bool{"on@g.us": &on, "off@g.us": &off}
+	lookup := func(_ context.Context, jid string) (*bool, error) { return settings[jid], nil }
+	msg := func(chat string, group bool) *core.WamMessage {
+		return &core.WamMessage{ChatJID: chat, IsGroup: group, Text: "hi"}
+	}
+	cases := []struct {
+		scope, chat string
+		group, want bool
+	}{
+		{"selected", "on@g.us", true, true},
+		{"selected", "unset@g.us", true, false},
+		{"groups", "unset@g.us", true, true},
+		{"groups", "off@g.us", true, false},
+		{"groups", "dm@s.whatsapp.net", false, false},
+		{"all", "dm@s.whatsapp.net", false, true},
+	}
+	for _, c := range cases {
+		cfg := wamBase
+		cfg.Scope = c.scope
+		h := WamNew(cfg, wamStub{}).WamWithChatSettings(lookup)
+		if got := h.WamMatch(msg(c.chat, c.group)); got != c.want {
+			t.Errorf("scope=%s chat=%s: got %v, want %v", c.scope, c.chat, got, c.want)
+		}
+	}
+}

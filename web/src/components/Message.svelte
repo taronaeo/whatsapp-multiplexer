@@ -19,7 +19,7 @@
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { wamFetchAttribution } from '$lib/api.js';
-  import { wamTime, wamSenderColor, wamSenderName, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
+  import { wamTime, wamSenderColor, wamSenderName, wamTextParts, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
   import { wamAlert } from '$lib/state.svelte.js';
   import { cn } from '$lib/utils.js';
 
@@ -76,7 +76,7 @@
     {/if}
     {#if m.quoted_id && !deleted}
       <div class="mt-1 mb-1.5 line-clamp-3 rounded-lg border-l-4 border-primary bg-foreground/5 px-2.5 py-1.5 text-sm text-muted-foreground">
-        {m.quoted_text || 'Message'}
+        {#if m.quoted_text}{#each wamTextParts(m.quoted_text, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}{:else}Message{/if}
       </div>
     {/if}
 
@@ -114,7 +114,7 @@
         {@const Icon = kind[0]}
         <span class="mr-1 inline-flex items-center gap-1 align-[-2px] text-muted-foreground"><Icon class="size-4" />{m.text ? '' : kind[1]}</span>
       {/if}
-      <span class="whitespace-pre-wrap">{m.text}</span>
+      <span class="whitespace-pre-wrap">{#each wamTextParts(m.text, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}</span>
     {/if}
 
     <span

@@ -52,7 +52,7 @@ See [moderation.md](moderation.md).
 | Field | Default | Description |
 | --- | --- | --- |
 | `enabled` | `false` | Turns the moderation hook on |
-| `scope` | `groups` | `groups` or `all` (also DMs) |
+| `scope` | `selected` | Which chats are moderated if no admin has switched them on or off with the shield button in the chat header. `selected`: none (only chats switched on). `groups`: all groups. `all`: groups and one-to-one chats. |
 | `provider` | `ollama` | `ollama` or `openai` (OpenAI-compatible, e.g. vLLM) |
 | `endpoint` | | Base URL of the model server. Empty means only URL checks run. |
 | `model` | | e.g. `granite3-guardian:2b` (Ollama) or `ibm-granite/granite-guardian-3.3-8b` (vLLM) |
