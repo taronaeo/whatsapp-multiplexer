@@ -157,6 +157,7 @@ func (c *WamClient) WamEditText(ctx context.Context, actor core.WamActor, chat, 
 	}
 	c.wamRecord(ctx, actor, "edit", chat, id, text, map[string]any{"previous_sha256": wamHash(orig.Text)})
 	if m, err := c.store.WamGetMessage(ctx, chat, id); err == nil {
+		c.WamNameMessages(ctx, []*core.WamMessage{m})
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageEdited, Data: m})
 	}
 	c.wamPublishChat(ctx, chat)

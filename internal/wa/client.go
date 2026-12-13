@@ -73,6 +73,7 @@ type WamClient struct {
 
 	profile wamProfileCache
 	avatars wamAvatars
+	names   wamNames
 }
 
 type wamAdminEntry struct {

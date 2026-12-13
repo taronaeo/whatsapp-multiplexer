@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -19,6 +20,8 @@ func (c *WamClient) wamHandleEvent(raw any) {
 		c.wamHandleMessage(ctx, evt, true)
 	case *events.HistorySync:
 		go c.wamHandleHistorySync(evt) // can be large; don't block the event loop
+	case *events.Contact, *events.PushName, *events.BusinessName, *events.AppStateSyncComplete:
+		c.wamNamesChanged() // the phone's address book or someone's WhatsApp name changed
 	case *events.Receipt:
 		c.wamHandleReceipt(ctx, evt)
 	case *events.Connected:
@@ -111,17 +114,14 @@ func (c *WamClient) wamMergeLIDs() bool {
 // wamDisplayName finds the best display name for a user JID.
 func (c *WamClient) wamDisplayName(ctx context.Context, jid, alt types.JID, pushName string) string {
 	pn := c.wamNormalizeUser(ctx, jid, alt)
-	for _, who := range []types.JID{pn, jid.ToNonAD()} {
-		if info, err := c.wamClient().Store.Contacts.GetContact(ctx, who); err == nil && info.Found {
-			for _, n := range []string{info.FullName, info.FirstName, info.PushName, info.BusinessName} {
-				if n != "" {
-					return n
-				}
-			}
-		}
+	if name := c.WamContactName(ctx, pn.String()); name != "" && !strings.HasPrefix(name, "~ ") {
+		return name // saved in the phone's address book
 	}
 	if pushName != "" {
-		return pushName
+		return "~ " + pushName
+	}
+	if name := c.WamContactName(ctx, pn.String()); name != "" {
+		return name
 	}
 	jid = pn
 	if jid.Server == types.DefaultUserServer {
@@ -154,6 +154,7 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 				return
 			}
 			if m, err := c.store.WamGetMessage(ctx, chatStr, targetID); err == nil {
+				c.WamNameMessages(ctx, []*core.WamMessage{m})
 				c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageEdited, Data: m})
 				c.wamPublishChat(ctx, chatStr)
 				if live {
@@ -244,6 +245,7 @@ func (c *WamClient) wamEnsureChatName(ctx context.Context, chat types.JID, info 
 
 func (c *WamClient) wamPublishChat(ctx context.Context, jid string) {
 	if ch, err := c.store.WamGetChat(ctx, jid); err == nil {
+		c.WamNameChats(ctx, []*core.WamChat{ch})
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtChatUpdated, Data: ch})
 	}
 }
