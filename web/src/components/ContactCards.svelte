@@ -6,7 +6,7 @@
   let { cards } = $props();
 </script>
 
-<div class="-mx-1.5 mt-0.5 mb-1 grid w-64 max-w-full gap-1.5">
+<div class="-mx-1.5 mt-0.5 mb-1 grid w-64 max-w-[calc(100%+0.75rem)] gap-1.5">
   {#each cards as c, i (i)}
     {@const wa = c.phones.find((p) => p.jid)}
     <div class="overflow-hidden rounded-xl bg-foreground/5">

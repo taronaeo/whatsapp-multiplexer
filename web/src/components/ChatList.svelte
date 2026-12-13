@@ -16,7 +16,7 @@
   import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
   import { wamState, wamOpenChat } from '$lib/state.svelte.js';
   import { wamSignOut } from '$lib/session.js';
-  import { wamChatTitle, wamListTime } from '$lib/format.js';
+  import { wamChatTitle, wamListTime, wamSenderName } from '$lib/format.js';
   import { cn } from '$lib/utils.js';
   import Avatar from './Avatar.svelte';
 
@@ -111,7 +111,7 @@
     </Alert.Root>
   {/if}
 
-  <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-28 md:pb-2">
+  <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-tabbar md:pb-2">
     {#each visible as chat (chat.jid)}
       <li>
         <button
@@ -131,7 +131,9 @@
             </div>
             <div class="mt-0.5 flex items-center justify-between gap-2">
               <span class="truncate text-sm text-muted-foreground">
-                {#if chat.last_msg_from_me}<span class="text-foreground/70">{'You: '}</span>{/if}{chat.last_msg_text}
+                {#if chat.last_msg_from_me}<span class="text-foreground/70">{'You: '}</span>{:else if chat.is_group && chat.last_msg_sender}<span class="text-foreground/70"
+                    >{wamSenderName({ sender_jid: chat.last_msg_sender, sender_name: chat.last_msg_sender_name })}{": "}
+                  </span>{/if}{chat.last_msg_text}
               </span>
               {#if chat.unread}<Badge class="h-5 min-w-5 rounded-full px-1.5">{chat.unread}</Badge>{/if}
             </div>

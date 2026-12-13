@@ -88,6 +88,7 @@ func wamRun(cfgPath string) error {
 
 	authn := auth.WamNewAuth(cfg, st, auditor, log)
 	srv := api.WamNewServer(cfg, st, auditor, authn, waClient, hub, web.WamDist(), log)
+	srv.WamLoadIcon(ctx)
 	srv.WamSetHooks(dispatcher, hookEnv)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.Listen,

@@ -6,7 +6,7 @@
   const href = $derived(`https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lng}`);
 </script>
 
-<a {href} target="_blank" rel="noopener noreferrer" class="-mx-1.5 mt-0.5 mb-1 block w-64 max-w-full overflow-hidden rounded-xl bg-foreground/5 no-underline hover:bg-foreground/10">
+<a {href} target="_blank" rel="noopener noreferrer" class="-mx-1.5 mt-0.5 mb-1 block w-64 max-w-[calc(100%+0.75rem)] overflow-hidden rounded-xl bg-foreground/5 no-underline hover:bg-foreground/10">
   <div class="relative grid h-36 place-items-center bg-foreground/10">
     {#if loc.thumb}
       <img src={loc.thumb} alt="Map" class="absolute inset-0 size-full object-cover" />

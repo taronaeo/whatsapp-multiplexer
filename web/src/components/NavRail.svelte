@@ -21,20 +21,20 @@
   const unreadChats = $derived(wamState.chats.reduce((n, c) => n + (c.unread ? 1 : 0), 0));
   const waDown = $derived(!!wamState.waStatus && wamState.waStatus.state !== 'connected');
 
-  // Like WhatsApp on iPhone (minus Updates and Communities): Calls, Chats, You.
-  // Contacts open from the chat list's "New chat" button; wider screens also
-  // list them, and admins get the audit log, in the side rail.
+  // Like WhatsApp on iPhone, with Contacts in place of Updates and Communities.
+  // Wider screens also list the audit log (admins) in the side rail.
   const items = $derived(
     variant === 'bottom'
       ? [
           { key: 'calls', label: 'Calls', icon: Phone },
+          { key: 'contacts', label: 'Contacts', icon: Contact },
           { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
           { key: 'settings', label: 'You', icon: CircleUser, dot: waDown, you: true },
         ]
       : [
           { key: 'calls', label: 'Calls', icon: Phone },
-          { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
           { key: 'contacts', label: 'Contacts', icon: Contact },
+          { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
           { key: 'settings', label: 'You', icon: CircleUser, dot: waDown },
           ...(wamState.me.is_admin ? [{ key: 'audit', label: 'Audit log', icon: ScrollText, admin: true }] : []),
         ]
@@ -43,7 +43,35 @@
   const badge = (n) => (n > 99 ? '99+' : String(n));
 
   const wamIsOn = (key) => wamState.view === key;
-  const wamGo = (key) => (wamState.view = key);
+  const wamGo = (key) => {
+    compact = false;
+    wamState.view = key;
+  };
+
+  // Like iOS: the tab bar shrinks while you scroll down a list, and grows back
+  // when you scroll up, reach the top, or touch it.
+  let compact = $state(false);
+  $effect(() => {
+    if (variant !== 'bottom') return;
+    const last = new WeakMap();
+    const onScroll = (e) => {
+      const el = e.target === document ? document.scrollingElement : e.target;
+      if (!(el instanceof Element) || el.closest('nav')) return;
+      const top = el.scrollTop;
+      const delta = top - (last.get(el) ?? top);
+      last.set(el, top);
+      if (top < 24) compact = false;
+      else if (delta > 6) compact = true;
+      else if (delta < -6) compact = false;
+    };
+    addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => removeEventListener('scroll', onScroll, { capture: true });
+  });
+  $effect(() => {
+    wamState.view;
+    wamState.activeJid;
+    compact = false;
+  });
 </script>
 
 {#if variant === 'bottom'}
@@ -53,19 +81,26 @@
     aria-label="Main"
   >
     <div
-      class="pointer-events-auto relative flex w-full max-w-sm items-stretch gap-1 overflow-hidden rounded-full border border-white/15 bg-background/55 p-1.5 shadow-[0_10px_40px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-150"
+      class={cn(
+        'pointer-events-auto relative flex w-full items-stretch gap-1 overflow-hidden rounded-full border border-white/15 bg-background/55 shadow-[0_10px_40px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-150 transition-all duration-300 ease-out',
+        compact ? 'max-w-60 p-1' : 'max-w-sm p-1.5'
+      )}
+      role="presentation"
+      onpointerenter={() => (compact = false)}
+      ontouchstart={() => (compact = false)}
     >
       <span class="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-white/10 to-transparent"></span>
       {#each items as item (item.key)}
         <button
           class={cn(
-            'relative flex flex-1 flex-col items-center gap-0.5 rounded-full py-1.5 text-[11px] font-medium text-foreground/80 transition-colors',
+            'relative flex flex-1 flex-col items-center rounded-full text-[11px] font-medium text-foreground/80 transition-all duration-300',
+            compact ? 'py-1' : 'gap-0.5 py-1.5',
             wamIsOn(item.key) && 'bg-foreground/10 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
           )}
           aria-current={wamIsOn(item.key) ? 'page' : undefined}
           onclick={() => wamGo(item.key)}
         >
-          <span class="relative grid h-7 place-items-center">
+          <span class={cn('relative grid place-items-center transition-transform duration-300', compact ? 'h-7 scale-90' : 'h-7')}>
             {#if item.you && photo}
               <img src={photo} alt="" class="size-7 rounded-full object-cover ring-1 ring-white/20" />
             {:else}
@@ -76,7 +111,7 @@
             {/if}
             {#if item.dot}<span class="absolute top-0 -right-0.5 size-2.5 rounded-full border-2 border-background bg-destructive"></span>{/if}
           </span>
-          {item.label}
+          <span class={cn('overflow-hidden leading-4 transition-all duration-300', compact ? 'max-h-0 opacity-0' : 'max-h-4 opacity-100')}>{item.label}</span>
         </button>
       {/each}
     </div>

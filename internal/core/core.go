@@ -80,7 +80,11 @@ type WamChat struct {
 	LastMsgAt     time.Time `json:"last_msg_at"`
 	LastMsgText   string    `json:"last_msg_text"`
 	LastMsgFromMe bool      `json:"last_msg_from_me"`
-	Unread        int       `json:"unread"`
+	// For groups, who sent the last message (when it wasn't us), so the list
+	// can show "Mike: ..." like WhatsApp.
+	LastMsgSender     string `json:"last_msg_sender,omitempty"`
+	LastMsgSenderName string `json:"last_msg_sender_name,omitempty"`
+	Unread            int    `json:"unread"`
 	// Moderation is the chat's AI moderation switch: nil means the default
 	// from moderation.scope in the config.
 	Moderation *bool `json:"moderation"`

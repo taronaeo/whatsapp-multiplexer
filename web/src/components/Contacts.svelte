@@ -1,6 +1,6 @@
 <script>
   import Search from '@lucide/svelte/icons/search';
-  import Upload from '@lucide/svelte/icons/upload';
+  import FileInput from '@lucide/svelte/icons/file-input';
   import UserPlus from '@lucide/svelte/icons/user-plus';
   import Users from '@lucide/svelte/icons/users';
   import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
@@ -94,10 +94,10 @@
   <header class="flex items-center gap-1 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-2 md:max-w-3xl md:px-6 md:pr-5">
     <h1 class="flex-1 text-2xl font-semibold tracking-tight">{visible.length} {visible.length === 1 ? 'Contact' : 'Contacts'}</h1>
     {#if isAdmin}
-      <Button variant="ghost" size="icon-lg" class="rounded-full sm:hidden" aria-label="Import CSV" onclick={() => (importOpen = true)}><Upload class="size-5" /></Button>
+      <Button variant="ghost" size="icon-lg" class="rounded-full sm:hidden" aria-label="Import CSV" onclick={() => (importOpen = true)}><FileInput class="size-5" /></Button>
       <Button variant="ghost" size="icon-lg" class="rounded-full sm:hidden" aria-label="Add contact" onclick={() => wamEdit(null)}><UserPlus class="size-5" /></Button>
       <div class="hidden gap-2 sm:flex">
-        <Button variant="outline" size="lg" onclick={() => (importOpen = true)}><Upload /> Import CSV</Button>
+        <Button variant="outline" size="lg" onclick={() => (importOpen = true)}><FileInput /> Import CSV</Button>
         <Button size="lg" onclick={() => wamEdit(null)}><UserPlus /> Add contact</Button>
       </div>
     {/if}
@@ -110,7 +110,7 @@
     </div>
   </div>
 
-  <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-28 md:px-4 md:pb-4">
+  <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-tabbar md:px-4 md:pb-4">
     {#each groups as g (g.letter)}
       <div class="sticky top-0 z-10 bg-background/95 px-3 py-1 text-xs font-semibold text-brand-text backdrop-blur">{g.letter}</div>
       <ul class="md:max-w-3xl">
@@ -161,7 +161,7 @@
             {isAdmin ? 'Import a CSV of names and phone numbers so chats show who people are.' : 'Ask an admin to import the organisation’s contacts.'}
           </p>
           {#if isAdmin}
-            <Button class="mt-5" size="lg" onclick={() => (importOpen = true)}><Upload /> Import CSV</Button>
+            <Button class="mt-5" size="lg" onclick={() => (importOpen = true)}><FileInput /> Import CSV</Button>
           {/if}
         {/if}
       </div>
