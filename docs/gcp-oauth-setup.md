@@ -39,7 +39,7 @@ Copy the **Client ID** and **Client secret**.
   "hosted_domain": "acme.com"
 },
 "authz": {
-  "allowed_domains": ["acme.com"],
+  "allowed_domains": [],
   "admin_emails": ["it-lead@acme.com"]
 }
 ```
@@ -55,7 +55,7 @@ export WAM_OIDC_CLIENT_SECRET='GOCSPX-...'
 1. In **Google Auth Platform → Audience**, the user type must be **External**. An **Internal** app rejects every account outside your Workspace before it reaches this server.
 2. Set the publishing status to **In production**. While it's **Testing**, only accounts listed as test users can sign in. With only the `openid email profile` scopes, Google doesn't require app verification.
 3. In `config.json`, leave `hosted_domain` empty. Otherwise Google's account picker only offers your Workspace accounts.
-4. Add each person in **Settings → Sign-in access**. Being External doesn't open the app to everyone: the server still only lets in admins, `allowed_domains`, and the emails on that list.
+4. Add each person in **Settings → Sign-in access**. Being External doesn't open the app to everyone: the server still only lets in admins and the emails on that list (plus any `allowed_domains`, empty by default).
 
 ## 5. Test
 

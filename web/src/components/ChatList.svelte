@@ -1,4 +1,6 @@
 <script>
+  import SquarePen from '@lucide/svelte/icons/square-pen';
+  import Contact from '@lucide/svelte/icons/contact';
   import Search from '@lucide/svelte/icons/search';
   import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
   import LogOut from '@lucide/svelte/icons/log-out';
@@ -46,6 +48,7 @@
 <aside class={cn('min-h-0 flex-col bg-background', className)}>
   <header class="flex items-center gap-2 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-2">
     <h1 class="flex-1 text-2xl font-semibold tracking-tight">Chats</h1>
+    <Button variant="ghost" size="icon-lg" class="rounded-full" aria-label="New chat" title="New chat" onclick={() => wamGo('contacts')}><SquarePen class="size-5" /></Button>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -55,6 +58,7 @@
       <DropdownMenu.Content align="end" class="w-60">
         <DropdownMenu.Label class="truncate font-normal text-muted-foreground">{wamState.me.email}</DropdownMenu.Label>
         <DropdownMenu.Separator />
+        <DropdownMenu.Item onSelect={() => wamGo('contacts')}><Contact /> Contacts</DropdownMenu.Item>
         <DropdownMenu.Item onSelect={() => wamGo('settings')}><Settings /> Settings</DropdownMenu.Item>
         {#if wamState.me.is_admin}
           <DropdownMenu.Item onSelect={() => wamGo('audit')}><ScrollText /> Audit log</DropdownMenu.Item>
@@ -107,7 +111,7 @@
     </Alert.Root>
   {/if}
 
-  <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+  <ul class="min-h-0 flex-1 overflow-y-auto px-2 pb-28 md:pb-2">
     {#each visible as chat (chat.jid)}
       <li>
         <button

@@ -31,26 +31,29 @@ var WamSystemActor = WamActor{}
 
 // WamMessage is our normalised view of a WhatsApp message.
 type WamMessage struct {
-	ChatJID    string       `json:"chat_jid"`
-	ID         string       `json:"id"`
-	SenderJID  string       `json:"sender_jid"`
-	SenderName string       `json:"sender_name"`
-	FromMe     bool         `json:"from_me"`
-	IsGroup    bool         `json:"is_group"`
-	Timestamp  time.Time    `json:"timestamp"`
-	Kind       string       `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
-	Text       string       `json:"text"`
-	QuotedID   string       `json:"quoted_id,omitempty"`
-	QuotedText string       `json:"quoted_text,omitempty"`
-	Status     string       `json:"status,omitempty"` // for from_me: sent, delivered, read
-	Read       bool         `json:"read"`
-	EditedAt   *time.Time   `json:"edited_at,omitempty"`
-	RevokedAt  *time.Time   `json:"revoked_at,omitempty"`
-	RevokedBy  string       `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
-	SentBy     string       `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
-	HasMedia   bool         `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
-	Media      []byte       `json:"-"`                    // serialized WhatsApp media message (download keys)
-	Mentions   []WamMention `json:"mentions,omitempty"`   // @mentions in Text/QuotedText, resolved for display
+	ChatJID    string        `json:"chat_jid"`
+	ID         string        `json:"id"`
+	SenderJID  string        `json:"sender_jid"`
+	SenderName string        `json:"sender_name"`
+	FromMe     bool          `json:"from_me"`
+	IsGroup    bool          `json:"is_group"`
+	Timestamp  time.Time     `json:"timestamp"`
+	Kind       string        `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
+	Text       string        `json:"text"`
+	QuotedID   string        `json:"quoted_id,omitempty"`
+	QuotedText string        `json:"quoted_text,omitempty"`
+	Status     string        `json:"status,omitempty"` // for from_me: sent, delivered, read
+	Read       bool          `json:"read"`
+	EditedAt   *time.Time    `json:"edited_at,omitempty"`
+	RevokedAt  *time.Time    `json:"revoked_at,omitempty"`
+	RevokedBy  string        `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
+	SentBy     string        `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
+	HasMedia   bool          `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
+	Media      []byte        `json:"-"`                    // serialized WhatsApp media message (download keys)
+	Mentions   []WamMention  `json:"mentions,omitempty"`
+	Reactions  []WamReaction `json:"reactions,omitempty"` // emoji reactions, grouped by emoji
+	Poll       *WamPoll      `json:"poll,omitempty"`      // for kind "poll"; Text is the question   // @mentions in Text/QuotedText, resolved for display
+	WamExtra                 // location, contact cards or event details, by kind
 }
 
 // WamMention resolves an "@<number>" token in message text to a person.
@@ -112,6 +115,11 @@ const (
 	WamEvtWAStatus        = "wa.status"
 	WamEvtAlert           = "alert"
 	WamEvtContactsUpdated = "contacts.updated"
+	WamEvtHooksUpdated    = "hooks.updated"
+	WamEvtReactions       = "reactions"
+	WamEvtScheduled       = "scheduled.updated"
+	WamEvtPoll            = "poll.updated"
+	WamEvtEvent           = "event.updated"
 )
 
 // WamEventSink receives events for broadcasting.
@@ -127,4 +135,138 @@ func (f WamEventSinkFunc) WamPublish(evt WamEvent) { f(evt) }
 // WamAuditor is the minimal audit interface other packages depend on.
 type WamAuditor interface {
 	WamWrite(ctx context.Context, actor WamActor, action, target string, details any) error
+}
+
+// WamReaction is one emoji on a message with who reacted with it.
+type WamReaction struct {
+	Emoji   string   `json:"emoji"`
+	Count   int      `json:"count"`
+	Mine    bool     `json:"mine,omitempty"` // the shared number reacted with it
+	Senders []string `json:"senders"`        // display names
+}
+
+// WamAttachment is a file staff attach to a message.
+type WamAttachment struct {
+	Name string // original file name
+	Mime string // content type, e.g. image/jpeg
+	Data []byte
+}
+
+// WamScheduled is a message waiting to be sent at SendAt.
+type WamScheduled struct {
+	ID         int64     `json:"id"`
+	ChatJID    string    `json:"chat_jid"`
+	Text       string    `json:"text"`
+	QuotedID   string    `json:"quoted_id,omitempty"`
+	SendAt     time.Time `json:"send_at"`
+	CreatedBy  string    `json:"created_by"`
+	CreatedAt  time.Time `json:"created_at"`
+	Status     string    `json:"status"` // pending, sending, sent, failed, cancelled
+	Error      string    `json:"error,omitempty"`
+	SentMsgID  string    `json:"sent_msg_id,omitempty"`
+	FileName   string    `json:"file_name,omitempty"`
+	FileMime   string    `json:"file_mime,omitempty"`
+	FileSize   int64     `json:"file_size,omitempty"`
+	CreatedSub string    `json:"-"`
+}
+
+// WamPoll is a poll's options with the current votes.
+type WamPoll struct {
+	Options    []WamPollOption `json:"options"`
+	Selectable int             `json:"selectable"` // 1 = single choice, 0 = any number
+	Voters     int             `json:"voters"`     // people who voted
+}
+
+// WamPollOption is one answer and who picked it.
+type WamPollOption struct {
+	Name   string         `json:"name"`
+	Count  int            `json:"count"`
+	Voters []WamPollVoter `json:"voters"` // latest vote first
+	Mine   bool           `json:"mine,omitempty"`
+}
+
+// WamPollVoter is someone who picked an option, and when they last voted.
+type WamPollVoter struct {
+	JID  string    `json:"jid"`
+	Name string    `json:"name"`
+	At   time.Time `json:"at"`
+}
+
+// WamCall is an incoming WhatsApp call, as call hooks see it.
+type WamCall struct {
+	ID      string    `json:"id"`
+	ChatJID string    `json:"chat_jid"` // who's calling (phone-number JID when known), or the group
+	From    string    `json:"from"`     // the caller exactly as WhatsApp addressed them (needed to reject)
+	Video   bool      `json:"video"`
+	Group   bool      `json:"group"`
+	At      time.Time `json:"at"`
+}
+
+// WamExtra holds the structured content of location, contact and event messages.
+type WamExtra struct {
+	Location *WamLocation     `json:"location,omitempty"`
+	Contacts []WamContactCard `json:"contacts,omitempty"`
+	Event    *WamEventInfo    `json:"event,omitempty"`
+	// Forwarded is WhatsApp's forwarding score: 0 = not forwarded, 1–4 =
+	// "Forwarded", 5+ = "Forwarded many times".
+	Forwarded int `json:"forwarded,omitempty"`
+}
+
+// WamIsZero reports whether there is nothing to store.
+func (e WamExtra) WamIsZero() bool {
+	return e.Location == nil && len(e.Contacts) == 0 && e.Event == nil && e.Forwarded == 0
+}
+
+// WamLocation is a shared place (or a live location, shown as its last point).
+type WamLocation struct {
+	Lat     float64 `json:"lat"`
+	Lng     float64 `json:"lng"`
+	Name    string  `json:"name,omitempty"`
+	Address string  `json:"address,omitempty"`
+	URL     string  `json:"url,omitempty"`
+	Thumb   string  `json:"thumb,omitempty"` // small JPEG map preview from WhatsApp, as a data: URL
+	Live    bool    `json:"live,omitempty"`
+}
+
+// WamContactCard is a shared contact (vCard).
+type WamContactCard struct {
+	Name   string            `json:"name"`
+	Phones []WamContactPhone `json:"phones"`
+}
+
+// WamContactPhone is one number on a contact card.
+type WamContactPhone struct {
+	Number string `json:"number"`
+	JID    string `json:"jid,omitempty"` // when the number is on WhatsApp
+	Label  string `json:"label,omitempty"`
+}
+
+// WamEventInfo is a WhatsApp event (name is the message Text).
+type WamEventInfo struct {
+	Description string     `json:"description,omitempty"`
+	Location    string     `json:"location,omitempty"`
+	JoinLink    string     `json:"join_link,omitempty"`
+	Start       time.Time  `json:"start"`
+	End         *time.Time `json:"end,omitempty"`
+	Canceled    bool       `json:"canceled,omitempty"`
+	// Filled when listing: who responded what.
+	Going    []WamPollVoter `json:"going,omitempty"`
+	Maybe    []WamPollVoter `json:"maybe,omitempty"`
+	NotGoing []WamPollVoter `json:"not_going,omitempty"`
+	Mine     string         `json:"mine,omitempty"` // going | maybe | not_going
+}
+
+// WamChatInfo is what the chat info page shows.
+type WamChatInfo struct {
+	JID          string           `json:"jid"`
+	IsGroup      bool             `json:"is_group"`
+	Phone        string           `json:"phone,omitempty"`
+	About        string           `json:"about,omitempty"`
+	Business     string           `json:"business,omitempty"` // verified business name
+	Description  string           `json:"description,omitempty"`
+	CreatedAt    *time.Time       `json:"created_at,omitempty"`
+	Participants []WamParticipant `json:"participants,omitempty"` // excludes the shared number
+	Size         int              `json:"size,omitempty"`         // members including the shared number
+	WeAreAdmin   bool             `json:"we_are_admin,omitempty"`
+	Live         bool             `json:"live"` // false when WhatsApp isn't connected (details may be missing)
 }

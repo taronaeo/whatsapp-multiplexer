@@ -118,10 +118,11 @@ type wamJob struct {
 	msg  *WamMessage
 }
 
-// WamDispatcher queues matching hooks and runs them on a worker pool.
+// WamDispatcher queues matching hooks and runs them on a worker pool. Hooks
+// can be switched on and off while it runs (Settings → Hooks).
 type WamDispatcher struct {
 	mu      sync.RWMutex
-	hooks   []WamHook
+	entries []*wamEntry
 	actions WamActions
 	auditor core.WamAuditor
 	sink    core.WamEventSink
@@ -130,9 +131,28 @@ type WamDispatcher struct {
 	queue   chan wamJob
 	wg      sync.WaitGroup
 	closed  bool
+	toggle  sync.Mutex // serialises switching, so two admins can't race a build
 }
 
-// WamNewDispatcher creates a dispatcher; call WamStart to run workers.
+type wamEntry struct {
+	info    WamHookInfo
+	hook    WamHook // nil while off
+	lastErr string  // why the last attempt to switch it on failed
+}
+
+// WamHookStatus is a hook as shown in Settings.
+type WamHookStatus struct {
+	Name        string `json:"name"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	On          bool   `json:"on"`
+	Error       string `json:"error,omitempty"`
+}
+
+// WamErrUnknownHook is returned when switching a hook that isn't registered.
+var WamErrUnknownHook = errors.New("unknown hook")
+
+// WamNewDispatcher creates a dispatcher and starts its workers.
 func WamNewDispatcher(actions WamActions, auditor core.WamAuditor, sink core.WamEventSink, log *slog.Logger, workers, queueSize int, timeout time.Duration) *WamDispatcher {
 	d := &WamDispatcher{actions: actions, auditor: auditor, sink: sink, log: log, timeout: timeout, queue: make(chan wamJob, queueSize)}
 	d.wg.Add(workers)
@@ -142,18 +162,135 @@ func WamNewDispatcher(actions WamActions, auditor core.WamAuditor, sink core.Wam
 	return d
 }
 
-// WamRegisterHook adds a hook. Names must be unique.
+// WamRegisterHook adds an already-built hook that is on. Names must be unique.
+// Hooks meant to be switched in Settings use WamRegister + WamLoad instead.
 func (d *WamDispatcher) WamRegisterHook(h WamHook) error {
+	return d.wamAdd(WamHookInfo{Name: h.WamName(), Title: h.WamName(), Build: func(WamHookEnv) (WamHook, error) { return h, nil }}, h)
+}
+
+func (d *WamDispatcher) wamAdd(info WamHookInfo, h WamHook) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, existing := range d.hooks {
-		if existing.WamName() == h.WamName() {
-			return fmt.Errorf("hook %q already registered", h.WamName())
+	for _, e := range d.entries {
+		if e.info.Name == info.Name {
+			return fmt.Errorf("hook %q already registered", info.Name)
 		}
 	}
-	d.hooks = append(d.hooks, h)
-	d.log.Info("hook registered", "hook", h.WamName())
+	d.entries = append(d.entries, &wamEntry{info: info, hook: h})
 	return nil
+}
+
+func (d *WamDispatcher) wamFind(name string) *wamEntry {
+	for _, e := range d.entries {
+		if e.info.Name == name {
+			return e
+		}
+	}
+	return nil
+}
+
+// WamLoad adds every registered hook. saved holds the admins' switches by hook
+// name; hooks without one use DefaultOn. A hook that fails to start stays off,
+// with its error shown in Settings.
+func (d *WamDispatcher) WamLoad(ctx context.Context, env WamHookEnv, saved map[string]bool) error {
+	for _, info := range WamRegistered() {
+		if err := d.wamAdd(info, nil); err != nil {
+			return err
+		}
+		on, ok := saved[info.Name]
+		if !ok {
+			on = info.DefaultOn != nil && info.DefaultOn(env.Config)
+		}
+		if !on {
+			d.log.Info("hook off", "hook", info.Name)
+			continue
+		}
+		if err := d.WamEnable(ctx, env, info.Name); err != nil {
+			d.log.Error("hook failed to start; it stays off until fixed", "hook", info.Name, "err", err)
+			_ = d.auditor.WamWrite(ctx, core.WamSystemActor, "hook.start_failed", info.Name, map[string]any{"error": wamTrim(err.Error(), 2000)})
+		}
+	}
+	return nil
+}
+
+// WamEnable builds and checks a hook, then switches it on. On error the hook
+// stays off and the error is kept for Settings.
+func (d *WamDispatcher) WamEnable(ctx context.Context, env WamHookEnv, name string) error {
+	d.toggle.Lock()
+	defer d.toggle.Unlock()
+	d.mu.RLock()
+	e := d.wamFind(name)
+	d.mu.RUnlock()
+	if e == nil {
+		return WamErrUnknownHook
+	}
+	h, err := wamBuild(ctx, e.info, env, d.timeout)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err != nil {
+		e.lastErr = err.Error()
+		return err
+	}
+	e.hook, e.lastErr = h, ""
+	d.log.Info("hook on", "hook", name)
+	return nil
+}
+
+func wamBuild(ctx context.Context, info WamHookInfo, env WamHookEnv, timeout time.Duration) (h WamHook, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			h, err = nil, fmt.Errorf("hook crashed while starting: %v", r)
+		}
+	}()
+	h, err = info.Build(env)
+	if err != nil {
+		return nil, err
+	}
+	if h == nil {
+		return nil, errors.New("hook returned nothing to run")
+	}
+	if c, ok := h.(WamChecker); ok {
+		cctx, cancel := context.WithTimeout(ctx, max(timeout, 10*time.Second))
+		defer cancel()
+		if err := c.WamCheck(cctx); err != nil {
+			return nil, err
+		}
+	}
+	return h, nil
+}
+
+// WamDisable switches a hook off. Jobs already queued still finish.
+func (d *WamDispatcher) WamDisable(name string) error {
+	d.toggle.Lock()
+	defer d.toggle.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.wamFind(name)
+	if e == nil {
+		return WamErrUnknownHook
+	}
+	e.hook, e.lastErr = nil, ""
+	d.log.Info("hook off", "hook", name)
+	return nil
+}
+
+// WamIsOn reports whether a hook is running.
+func (d *WamDispatcher) WamIsOn(name string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	e := d.wamFind(name)
+	return e != nil && e.hook != nil
+}
+
+// WamStatuses lists every hook for Settings.
+func (d *WamDispatcher) WamStatuses() []WamHookStatus {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	out := make([]WamHookStatus, 0, len(d.entries))
+	for _, e := range d.entries {
+		out = append(out, WamHookStatus{Name: e.info.Name, Title: e.info.Title, Description: e.info.Description, On: e.hook != nil, Error: e.lastErr})
+	}
+	return out
 }
 
 // WamDispatch queues every matching hook for msg. It never blocks: if the
@@ -166,7 +303,11 @@ func (d *WamDispatcher) WamDispatch(msg *WamMessage) {
 	if d.closed {
 		return
 	}
-	for _, h := range d.hooks {
+	for _, e := range d.entries {
+		h := e.hook
+		if h == nil {
+			continue
+		}
 		if !d.wamSafeMatch(h, msg) {
 			continue
 		}

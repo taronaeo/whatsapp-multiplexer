@@ -19,7 +19,7 @@ import (
 	"github.com/taronaeo/whatsapp-multiplexer/internal/config"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/hooks"
-	"github.com/taronaeo/whatsapp-multiplexer/internal/hooks/moderation"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/scheduler"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/store"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/wa"
 	"github.com/taronaeo/whatsapp-multiplexer/web"
@@ -75,13 +75,20 @@ func wamRun(cfgPath string) error {
 
 	dispatcher := hooks.WamNewDispatcher(waClient, auditor, hub, log,
 		cfg.Hooks.Workers, cfg.Hooks.QueueSize, time.Duration(cfg.Hooks.TimeoutMS)*time.Millisecond)
-	if err := wamRegisterHooks(cfg, st, dispatcher); err != nil {
+	hookEnv := hooks.WamHookEnv{Config: cfg, Store: st, Log: log}
+	saved, err := st.WamHookSwitches(ctx)
+	if err != nil {
+		return err
+	}
+	if err := dispatcher.WamLoad(ctx, hookEnv, saved); err != nil {
 		return err
 	}
 	waClient.WamSetIncomingHandler(dispatcher.WamDispatch)
+	waClient.WamSetCallHandler(dispatcher.WamDispatchCall)
 
 	authn := auth.WamNewAuth(cfg, st, auditor, log)
 	srv := api.WamNewServer(cfg, st, auditor, authn, waClient, hub, web.WamDist(), log)
+	srv.WamSetHooks(dispatcher, hookEnv)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.Listen,
 		Handler:           srv.WamHandler(),
@@ -95,6 +102,7 @@ func wamRun(cfgPath string) error {
 	}
 
 	go wamSessionJanitor(ctx, st, log)
+	go (&scheduler.WamScheduler{Store: st, Sender: waClient, Auditor: auditor, Sink: hub, Log: log.With("component", "scheduler")}).WamRun(ctx)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -116,22 +124,6 @@ func wamRun(cfgPath string) error {
 	waClient.WamStop()
 	dispatcher.WamClose()
 	_ = auditor.WamWrite(shutdownCtx, core.WamSystemActor, "server.stopped", "", nil)
-	return nil
-}
-
-// wamRegisterHooks is where message hooks are wired in. Add your own here.
-func wamRegisterHooks(cfg *config.WamConfig, st *store.WamStore, d *hooks.WamDispatcher) error {
-	modHook, err := moderation.WamNewFromConfig(cfg.Moderation)
-	if err != nil {
-		return err
-	}
-	if modHook != nil {
-		modHook.WamWithChatSettings(st.WamChatModeration) // per-chat switch in the chat header
-		if err := d.WamRegisterHook(modHook); err != nil {
-			return err
-		}
-	}
-	// Example: d.WamRegisterHook(&myhooks.AutoReply{})
 	return nil
 }
 

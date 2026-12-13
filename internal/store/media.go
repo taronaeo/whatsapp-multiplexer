@@ -31,3 +31,19 @@ func (s *WamStore) WamPutCachedMedia(ctx context.Context, chatJID, id, mime stri
 ON CONFLICT (chat_jid, id) DO UPDATE SET mime = excluded.mime, data = excluded.data`, chatJID, id, mime, data)
 	return err
 }
+
+// WamGetMessageOrigin returns who sent a stored message (for media re-requests).
+func (s *WamStore) WamGetMessageOrigin(ctx context.Context, chatJID, id string) (sender string, fromMe bool, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT sender_jid, from_me FROM wam_messages WHERE chat_jid = ? AND id = ?`, chatJID, id).Scan(&sender, &fromMe)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, WamErrNotFound
+	}
+	return sender, fromMe, err
+}
+
+// WamSetMessageMedia replaces a message's stored media details (e.g. a fresh
+// download path after the phone re-uploaded it).
+func (s *WamStore) WamSetMessageMedia(ctx context.Context, chatJID, id string, media []byte) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET media = ? WHERE chat_jid = ? AND id = ?`, media, chatJID, id)
+	return err
+}

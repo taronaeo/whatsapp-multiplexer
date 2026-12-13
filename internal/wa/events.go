@@ -24,6 +24,12 @@ func (c *WamClient) wamHandleEvent(raw any) {
 		c.wamNamesChanged() // the phone's address book or someone's WhatsApp name changed
 	case *events.Receipt:
 		c.wamHandleReceipt(ctx, evt)
+	case *events.MediaRetry:
+		c.wamHandleMediaRetry(evt)
+	case *events.CallOffer:
+		c.wamHandleCall(ctx, evt.BasicCallMeta, wamCallIsVideo(evt), false)
+	case *events.CallOfferNotice:
+		c.wamHandleCall(ctx, evt.BasicCallMeta, evt.Media == "video", evt.Type == "group")
 	case *events.Connected:
 		cli := c.wamClient()
 		st := WamStatus{State: WamStateConnected}
@@ -165,6 +171,28 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		return
 	}
 
+	if r := evt.Message.GetReactionMessage(); r != nil {
+		c.wamHandleReaction(ctx, chatStr, evt, r, live)
+		return
+	}
+	if se := evt.Message.GetSecretEncryptedMessage(); se != nil {
+		if se.GetSecretEncType() == waE2E.SecretEncryptedMessage_EVENT_EDIT {
+			c.wamHandleEventEdit(ctx, chatStr, evt)
+		}
+		return
+	}
+	if evt.Message.GetEncEventResponseMessage() != nil {
+		c.wamHandleEventResponse(ctx, chatStr, evt, live)
+		return
+	}
+	if evt.Message.GetPollUpdateMessage() != nil {
+		c.wamHandlePollVote(ctx, chatStr, evt, live)
+		return
+	}
+	if p := wamPollOf(evt.Message); p != nil {
+		c.wamSavePollDef(ctx, chatStr, evt.Info, p)
+	}
+
 	kind, text, ci := wamExtract(evt.Message)
 	if kind == "" {
 		return
@@ -180,12 +208,16 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		Text:      text,
 		Read:      !live,
 		Media:     wamMediaOf(evt.Message),
+		WamExtra:  wamExtraOf(evt.Message),
 	}
 	if m.FromMe {
 		m.SenderName = "You"
 		m.Status = "sent"
 	} else {
 		m.SenderName = c.wamDisplayName(ctx, evt.Info.Sender, evt.Info.SenderAlt, evt.Info.PushName)
+	}
+	if ci.GetIsForwarded() {
+		m.Forwarded = max(1, int(ci.GetForwardingScore()))
 	}
 	if ci != nil && ci.GetStanzaID() != "" {
 		m.QuotedID = ci.GetStanzaID()
@@ -197,6 +229,7 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		return
 	}
 	if !inserted {
+		_ = c.store.WamFillExtra(ctx, m.ChatJID, m.ID, m.WamExtra) // seen before this content was kept
 		return
 	}
 	c.wamEnsureChatName(ctx, chat, evt.Info)
@@ -208,6 +241,8 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		if strings.ContainsAny(m.Text+m.QuotedText, "@＠") {
 			m.Mentions = c.wamMentionsIn(ctx, m.Text, m.QuotedText)
 		}
+		c.wamNamePolls(ctx, []*core.WamMessage{m}) // a new poll needs its options to show
+		c.wamNameEvents(ctx, []*core.WamMessage{m})
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageNew, Data: m})
 		c.wamPublishChat(ctx, chatStr)
 		c.wamDispatch(m)
@@ -292,6 +327,15 @@ func (c *WamClient) wamHandleHistorySync(evt *events.HistorySync) {
 			}
 			c.wamHandleMessage(ctx, msgEvt, false)
 			count++
+			if len(hm.GetMessage().GetEventResponses()) > 0 {
+				c.wamHistoryEventResponses(ctx, chatJID, c.wamNormalizeChat(ctx, msgEvt.Info.MessageSource).String(), hm.GetMessage())
+			}
+			if len(hm.GetMessage().GetPollUpdates()) > 0 {
+				c.wamHistoryPollVotes(ctx, chatJID, c.wamNormalizeChat(ctx, msgEvt.Info.MessageSource).String(), hm.GetMessage())
+			}
+			if len(hm.GetMessage().GetReactions()) > 0 {
+				c.wamHistoryReactions(ctx, chatJID, c.wamNormalizeChat(ctx, msgEvt.Info.MessageSource).String(), hm.GetMessage())
+			}
 			if msgEvt.Info.IsFromMe {
 				if st := wamHistoryStatus(hm.GetMessage().GetStatus()); st != "" {
 					norm := c.wamNormalizeChat(ctx, msgEvt.Info.MessageSource).String()

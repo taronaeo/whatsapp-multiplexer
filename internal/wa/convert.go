@@ -21,8 +21,8 @@ func wamHistoryStatus(st waWeb.WebMessageInfo_Status) string {
 	return ""
 }
 
-// wamMediaOf serializes the media part of a message we can show inline
-// (stickers and photos), keeping the keys needed to download it later.
+// wamMediaOf serializes the media part of a message (stickers, photos, videos,
+// voice notes and documents), keeping the keys needed to download it later.
 func wamMediaOf(m *waE2E.Message) []byte {
 	var part proto.Message
 	switch {
@@ -30,6 +30,12 @@ func wamMediaOf(m *waE2E.Message) []byte {
 		part = m.GetStickerMessage()
 	case m.GetImageMessage() != nil:
 		part = m.GetImageMessage()
+	case m.GetVideoMessage() != nil:
+		part = m.GetVideoMessage()
+	case m.GetAudioMessage() != nil:
+		part = m.GetAudioMessage()
+	case m.GetDocumentMessage() != nil:
+		part = m.GetDocumentMessage()
 	default:
 		return nil
 	}
@@ -78,11 +84,25 @@ func wamExtract(m *waE2E.Message) (string, string, *waE2E.ContextInfo) {
 			text = fmt.Sprintf("%.5f, %.5f", x.GetDegreesLatitude(), x.GetDegreesLongitude())
 		}
 		return "location", text, x.GetContextInfo()
+	case m.GetLiveLocationMessage() != nil:
+		x := m.GetLiveLocationMessage()
+		return "location", x.GetCaption(), x.GetContextInfo()
 	case m.GetContactMessage() != nil:
 		x := m.GetContactMessage()
 		return "contact", x.GetDisplayName(), x.GetContextInfo()
 	case m.GetContactsArrayMessage() != nil:
-		return "contact", m.GetContactsArrayMessage().GetDisplayName(), nil
+		x := m.GetContactsArrayMessage()
+		name := x.GetDisplayName()
+		if name == "" && len(x.GetContacts()) > 0 {
+			name = fmt.Sprintf("%s and %d other contacts", x.GetContacts()[0].GetDisplayName(), len(x.GetContacts())-1)
+		}
+		return "contact", name, x.GetContextInfo()
+	case m.GetEventMessage() != nil:
+		x := m.GetEventMessage()
+		return "event", x.GetName(), x.GetContextInfo()
+	case wamPollOf(m) != nil:
+		p := wamPollOf(m)
+		return "poll", p.GetName(), p.GetContextInfo()
 	}
 	return "", "", nil
 }

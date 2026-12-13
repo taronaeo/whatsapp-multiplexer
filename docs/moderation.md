@@ -11,7 +11,7 @@ Chats nobody has switched follow `moderation.scope`:
 - `groups`: on for every group.
 - `all`: on for every chat.
 
-The button only has an effect when moderation is enabled in `config.json` and has a checker configured (an endpoint, a URL blocklist or a Safe Browsing key).
+The button only has an effect while the **Moderation** hook is on in **Settings → Hooks**. Switching it on needs a checker configured in `config.json` (an endpoint, a URL blocklist or a Safe Browsing key). It also sends one harmless test message to the model server, so a wrong endpoint or model name is reported straight away.
 
 ## Pipeline
 

@@ -3,6 +3,8 @@ import { toast } from 'svelte-sonner';
 import { wamFetchChats, wamFetchContacts, wamFetchPhoneContacts, wamFetchMessages, wamFetchWAProfile, wamMarkRead } from './api.js';
 
 export const wamState = $state({
+  hooksVersion: 0, // bumped when an admin switches a hook
+  scheduledVersion: {}, // chat jid -> bumped when its scheduled messages change
   me: null,
   config: null,
   chats: [],
@@ -14,7 +16,8 @@ export const wamState = $state({
   hasMore: {}, // jid -> bool
   waStatus: null,
   waProfile: null, // linked account's name, number, about text and photo id
-  view: 'chats', // 'chats' | 'contacts' | 'settings' | 'audit'
+  view: 'chats', // 'calls' | 'chats' | 'contacts' | 'settings' | 'audit'
+  callsVersion: 0, // bumped when a call is noted
   connected: false,
 });
 
@@ -100,7 +103,7 @@ export function wamAddMessage(m) {
 
 // wamAlert shows a toast. kind: info | error | warn
 export function wamAlert(text, kind = 'info') {
-  if (kind === 'error') toast.error(text);
+  if (kind === 'error') toast.error(text, { duration: 10000 });
   else if (kind === 'warn') toast.warning(text, { duration: 10000 });
   else toast(text);
 }
@@ -111,10 +114,29 @@ export function wamApplyEvent(evt) {
   switch (evt.type) {
     case 'message.new':
       wamAddMessage(d);
+      if (d.kind === 'call') wamState.callsVersion++;
       break;
     case 'message.edited':
       wamAddMessage(d);
       break;
+    case 'event.updated': {
+      const m = wamFindMsg(d.chat_jid, d.id);
+      if (m) m.event = d.event;
+      break;
+    }
+    case 'poll.updated': {
+      const m = wamFindMsg(d.chat_jid, d.id);
+      if (m) m.poll = d.poll;
+      break;
+    }
+    case 'scheduled.updated':
+      wamState.scheduledVersion[d.chat_jid] = (wamState.scheduledVersion[d.chat_jid] || 0) + 1;
+      break;
+    case 'reactions': {
+      const m = wamFindMsg(d.chat_jid, d.id);
+      if (m) m.reactions = d.reactions;
+      break;
+    }
     case 'message.revoked': {
       const m = wamFindMsg(d.chat_jid, d.id);
       if (m) {
@@ -154,6 +176,11 @@ export function wamApplyEvent(evt) {
       break;
     case 'alert':
       wamAlert(d.text, 'warn');
+      break;
+    case 'hooks.updated':
+      // d is {hookName: on}. Keeps the chat header's moderation shield in step.
+      if (wamState.config) wamState.config = { ...wamState.config, moderation_active: !!d.moderation };
+      wamState.hooksVersion = (wamState.hooksVersion || 0) + 1;
       break;
   }
 }

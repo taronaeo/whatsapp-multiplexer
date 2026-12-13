@@ -103,3 +103,37 @@ func TestWamDispatcher(t *testing.T) {
 		t.Errorf("panic not audited: %v", aud.actions)
 	}
 }
+
+func (f *wamFakeActions) WamRejectCall(_ context.Context, a core.WamActor, c *core.WamCall) error {
+	f.rec("reject:" + a.WamString() + ":" + c.ID)
+	return nil
+}
+
+type wamCallHook struct{ wamFuncHook }
+
+func (wamCallHook) WamHookCall(ctx context.Context, c *WamCall, act WamCallActions) error {
+	return act.WamRejectCall(ctx, core.WamActor{Hook: "calls"}, c)
+}
+
+func TestWamDispatchCall(t *testing.T) {
+	acts, aud := &wamFakeActions{}, &wamFakeAuditor{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	d := WamNewDispatcher(acts, aud, core.WamEventSinkFunc(func(core.WamEvent) {}), log, 1, 4, time.Second)
+	defer d.WamClose()
+	d.WamRegisterHook(wamCallHook{wamFuncHook{name: "calls"}})
+	d.WamRegisterHook(wamFuncHook{name: "msgs"}) // not a call hook: ignored
+	d.WamDispatchCall(&WamCall{ID: "C1"})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		acts.mu.Lock()
+		n := len(acts.calls)
+		acts.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(acts.calls) != 1 || acts.calls[0] != "reject:hook:calls:C1" {
+		t.Fatalf("calls = %v", acts.calls)
+	}
+}

@@ -52,6 +52,14 @@ Humans and hooks take exactly the same path, so attribution and audit cannot be 
 | `wam_outgoing_actions` | **Attribution**: `wa_msg_id, chat_jid, action, actor, actor_sub, payload_hash, created_at` |
 | `wam_sessions` | Browser sessions. Only the SHA-256 of the session token is stored. |
 | `wam_audit_log` | Append-only audit chain. UPDATE and DELETE are blocked by triggers. |
+| `wam_media` | Downloaded media up to 5 MB, so files aren't fetched from WhatsApp twice |
+| `wam_reactions` | One emoji per person per message |
+| `wam_polls` / `wam_poll_votes` | Poll options (and the addressing WhatsApp used, needed to encrypt votes); everyone's current vote. Event RSVPs are stored as votes too. |
+| `wam_scheduled` | Scheduled messages, with the attachment until it's sent or cancelled |
+| `wam_hook_switches` | Admins' on/off switch per hook |
+| `wam_allowed_emails` | Emails admins allowed to sign in |
+
+`wam_messages.media` keeps the WhatsApp media details needed to download a file later, and `wam_messages.extra` (JSON) holds structured content: locations, contact cards, event details and the forwarding score.
 
 whatsmeow's own tables (`whatsmeow_*`) live in the same SQLite file and hold the device keys. **Back up `data/` and keep it private.**
 
@@ -73,8 +81,8 @@ whatsmeow's own tables (`whatsmeow_*`) live in the same SQLite file and hold the
 
 - **UI kit:** Tailwind CSS v4 + [shadcn-svelte](https://shadcn-svelte.com) (bits-ui). Generated components live in `web/src/lib/components/ui/`. They are owned source, so edit them freely. Add more with `npx shadcn-svelte@latest add <name>` from `web/`. Theme tokens are in `web/src/app.css`; the app-specific ones are `--chat`, `--bubble-in`, `--bubble-out`, `--brand-soft`, `--brand-text`, `--tick-read` and `--warning`.
 - **Layout is mobile-first:**
-  - Base: one screen at a time. The chat list is full screen, a conversation is full screen with a back button, and admins get a bottom tab bar.
-  - `md`: an icon rail, plus the list and conversation side by side.
+  - Base: one screen at a time. The chat list is full screen, a conversation is full screen with a back button, and a floating "liquid glass" tab bar has **Calls, Chats, You** (You is the settings screen). Contacts open from the chat list's New chat button.
+  - `md`: an icon rail (Calls, Chats, Contacts, You, and Audit log for admins), plus the list and conversation side by side. Chat info opens as a side panel.
   - `lg`: the rail gains labels.
 - **App code:**
   - `web/src/components/*.svelte` (screens).

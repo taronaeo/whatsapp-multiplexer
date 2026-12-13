@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,5 +184,28 @@ func TestWamModerationPerChat(t *testing.T) {
 		if got := h.WamMatch(msg(c.chat, c.group)); got != c.want {
 			t.Errorf("scope=%s chat=%s: got %v, want %v", c.scope, c.chat, got, c.want)
 		}
+	}
+}
+
+func TestWamModerationBuildAndCheck(t *testing.T) {
+	if _, err := WamNewFromConfig(config.WamModeration{}); err == nil || !strings.Contains(err.Error(), "moderation.endpoint") {
+		t.Fatalf("no checker should say what to set, got %v", err)
+	}
+	if _, err := WamNewFromConfig(config.WamModeration{SafeBrowsingKeyEnv: "WAM_TEST_UNSET_KEY"}); err == nil || !strings.Contains(err.Error(), "WAM_TEST_UNSET_KEY") {
+		t.Fatalf("missing env key should be named, got %v", err)
+	}
+	h := WamNew(wamBase, wamStub{err: errors.New("connection refused")})
+	if err := h.WamCheck(context.Background()); err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("check should surface the error, got %v", err)
+	}
+	if err := WamNew(wamBase, wamStub{}).WamCheck(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, info := range hooks.WamRegistered() {
+		found = found || (info.Name == WamHookName && info.Title == "Moderation")
+	}
+	if !found {
+		t.Fatal("moderation must register itself")
 	}
 }

@@ -162,6 +162,69 @@ CREATE TABLE wam_allowed_emails (
 	added_at INTEGER NOT NULL
 );
 `,
+	// v7: hook on/off switches from Settings → Hooks.
+	`
+CREATE TABLE wam_hook_switches (
+	name       TEXT PRIMARY KEY,
+	enabled    INTEGER NOT NULL,
+	updated_by TEXT NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+`,
+	// v8: emoji reactions, one per person per message.
+	`
+CREATE TABLE wam_reactions (
+	chat_jid   TEXT NOT NULL,
+	msg_id     TEXT NOT NULL,
+	sender_jid TEXT NOT NULL,
+	emoji      TEXT NOT NULL,
+	ts         INTEGER NOT NULL,
+	PRIMARY KEY (chat_jid, msg_id, sender_jid)
+);
+`,
+	// v9: messages scheduled to send later, with an optional attachment.
+	`
+CREATE TABLE wam_scheduled (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	chat_jid    TEXT NOT NULL,
+	text        TEXT NOT NULL DEFAULT '',
+	quoted_id   TEXT NOT NULL DEFAULT '',
+	send_at     INTEGER NOT NULL,
+	created_by  TEXT NOT NULL,
+	created_sub TEXT NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL,
+	status      TEXT NOT NULL DEFAULT 'pending',
+	error       TEXT NOT NULL DEFAULT '',
+	sent_msg_id TEXT NOT NULL DEFAULT '',
+	file_name   TEXT NOT NULL DEFAULT '',
+	file_mime   TEXT NOT NULL DEFAULT '',
+	file_size   INTEGER NOT NULL DEFAULT 0,
+	file_data   BLOB
+);
+CREATE INDEX wam_scheduled_due ON wam_scheduled (status, send_at);
+`,
+	// v10: polls (options, and the addressing WhatsApp used, needed to vote) and votes.
+	`
+CREATE TABLE wam_polls (
+	chat_jid   TEXT NOT NULL,
+	msg_id     TEXT NOT NULL,
+	options    TEXT NOT NULL,
+	selectable INTEGER NOT NULL DEFAULT 0,
+	wa_chat    TEXT NOT NULL DEFAULT '',
+	wa_sender  TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (chat_jid, msg_id)
+);
+CREATE TABLE wam_poll_votes (
+	chat_jid  TEXT NOT NULL,
+	msg_id    TEXT NOT NULL,
+	voter_jid TEXT NOT NULL,
+	options   TEXT NOT NULL,
+	ts        INTEGER NOT NULL,
+	PRIMARY KEY (chat_jid, msg_id, voter_jid)
+);
+`,
+	// v11: structured content of location, contact and event messages (JSON).
+	`ALTER TABLE wam_messages ADD COLUMN extra TEXT;`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

@@ -4,6 +4,20 @@
   import X from '@lucide/svelte/icons/x';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Reply from '@lucide/svelte/icons/reply';
+  import Paperclip from '@lucide/svelte/icons/paperclip';
+  import Clock from '@lucide/svelte/icons/clock';
+  import FileText from '@lucide/svelte/icons/file-text';
+  import ChartBar from '@lucide/svelte/icons/chart-bar';
+  import Images from '@lucide/svelte/icons/images';
+  import UserRound from '@lucide/svelte/icons/user-round';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+  import { Input } from '$lib/components/ui/input/index.js';
+  import { Label } from '$lib/components/ui/label/index.js';
+  import { wamAlert, wamState } from '$lib/state.svelte.js';
+  import { wamPickFromDrive } from '$lib/drive.js';
+  import HardDrive from '@lucide/svelte/icons/hard-drive';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Textarea } from '$lib/components/ui/textarea/index.js';
   import { wamSenderName, wamContactFor, wamJidLabel } from '$lib/format.js';
@@ -11,7 +25,69 @@
   import Avatar from './Avatar.svelte';
   import { cn } from '$lib/utils.js';
 
-  let { chatJid, isGroup = false, replyTo, editing, disabled, onCancel, onSubmit } = $props();
+  // disabled: WhatsApp isn't connected, so nothing can be sent right now (scheduling still works).
+  let { chatJid, isGroup = false, replyTo, editing, disabled, onCancel, onSubmit, onPoll, onContact, onEvent } = $props();
+  let photoInput = $state(null);
+
+  // ---- attachment (one file per message, like a WhatsApp caption) ----
+  const WAM_MAX_FILE = 16 * 1024 * 1024;
+  let file = $state(null);
+  let filePreview = $state('');
+  let fileInput = $state(null);
+
+  function wamPickFile(e) {
+    const f = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    wamSetFile(f);
+  }
+
+  let driveBusy = $state(false);
+  async function wamFromDrive() {
+    driveBusy = true;
+    try {
+      wamSetFile(await wamPickFromDrive(wamState.config.drive, WAM_MAX_FILE));
+    } catch (e) {
+      wamAlert(e.message, 'error');
+    } finally {
+      driveBusy = false;
+    }
+  }
+
+  function wamSetFile(f) {
+    if (!f) return;
+    if (f.size > WAM_MAX_FILE) return wamAlert(`${f.name} is larger than 16 MB`, 'error');
+    wamClearFile();
+    file = f;
+    if (f.type.startsWith('image/')) filePreview = URL.createObjectURL(f);
+    input?.focus();
+  }
+
+  function wamClearFile() {
+    if (filePreview) URL.revokeObjectURL(filePreview);
+    file = null;
+    filePreview = '';
+  }
+
+  const wamSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+  // ---- schedule ----
+  let scheduling = $state(false);
+  let when = $state('');
+  const wamLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+  function wamOpenSchedule() {
+    const d = new Date(Date.now() + 60 * 60 * 1000);
+    d.setMinutes(0, 0, 0);
+    when = wamLocal(d);
+    scheduling = true;
+  }
+
+  async function wamSchedule() {
+    const at = new Date(when);
+    if (isNaN(at) || at < new Date()) return wamAlert('Pick a time in the future', 'error');
+    scheduling = false;
+    await wamSubmit(at.toISOString());
+  }
 
   // ---- @mentions (groups only) ----
   // While typing "@na", a list of group members pops up. Picking one inserts "@Name"
@@ -88,14 +164,17 @@
     if (editing || replyTo) input?.focus();
   });
 
-  async function wamSubmit() {
+  const canSend = $derived(!sending && (!!text.trim() || (!!file && !editing)));
+
+  async function wamSubmit(sendAt = '') {
     const t = text.trim();
-    if (!t || sending || disabled) return;
+    if (!canSend || (disabled && !sendAt)) return;
     sending = true;
     mentionQuery = null;
-    if (await onSubmit(editing ? t : wamEncodeMentions(t))) {
+    if (await onSubmit(editing ? t : wamEncodeMentions(t), { file: editing ? null : file, sendAt })) {
       text = '';
       picked = [];
+      wamClearFile();
     }
     sending = false;
     input?.focus();
@@ -129,7 +208,7 @@
     const touch = matchMedia('(pointer: coarse)').matches;
     if (e.key === 'Enter' && !e.shiftKey && !touch) {
       e.preventDefault();
-      wamSubmit();
+      if (!disabled) wamSubmit();
     } else if (e.key === 'Escape' && (editing || replyTo)) {
       wamCancel();
     }
@@ -174,26 +253,98 @@
         <Button variant="ghost" size="icon-sm" class="rounded-full" aria-label="Cancel" onclick={wamCancel}><X /></Button>
       </div>
     {/if}
+    {#if file}
+      <div class="m-1.5 mb-0 flex items-center gap-3 rounded-2xl bg-muted p-1.5 pr-1">
+        {#if filePreview}
+          <img src={filePreview} alt="" class="size-12 shrink-0 rounded-xl object-cover" />
+        {:else}
+          <span class="grid size-12 shrink-0 place-items-center rounded-xl bg-background"><FileText class="size-6 text-muted-foreground" /></span>
+        {/if}
+        <div class="min-w-0 flex-1">
+          <div class="truncate text-sm font-medium">{file.name}</div>
+          <div class="text-xs text-muted-foreground">{wamSize(file.size)}{text.trim() ? '' : ' · add a caption below (optional)'}</div>
+        </div>
+        <Button variant="ghost" size="icon-sm" class="rounded-full" aria-label="Remove attachment" onclick={wamClearFile}><X /></Button>
+      </div>
+    {/if}
+    <div class="flex items-end">
+    {#if !editing}
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          {#snippet child({ props })}
+            <Button {...props} variant="ghost" size="icon-lg" class="m-1 size-10 shrink-0 rounded-full text-muted-foreground" aria-label="Attach">
+              <Paperclip class="size-5" />
+            </Button>
+          {/snippet}
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start" side="top" class="w-48">
+          <DropdownMenu.Item onSelect={() => photoInput?.click()}><Images class="text-sky-500" /> Photos & videos</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => fileInput?.click()}><FileText class="text-violet-500" /> Document</DropdownMenu.Item>
+          {#if wamState.config?.drive}
+            <DropdownMenu.Item disabled={driveBusy} onSelect={wamFromDrive}><HardDrive class="text-emerald-500" /> Google Drive</DropdownMenu.Item>
+          {/if}
+          {#if onContact}<DropdownMenu.Item disabled={disabled} onSelect={onContact}><UserRound class="text-teal-500" /> Contact</DropdownMenu.Item>{/if}
+          {#if onPoll}<DropdownMenu.Item disabled={disabled} onSelect={onPoll}><ChartBar class="text-amber-500" /> Poll</DropdownMenu.Item>{/if}
+          {#if onEvent}<DropdownMenu.Item disabled={disabled} onSelect={onEvent}><CalendarDays class="text-rose-500" /> Event</DropdownMenu.Item>{/if}
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+      <input bind:this={fileInput} type="file" class="hidden" onchange={wamPickFile} />
+      <input bind:this={photoInput} type="file" accept="image/*,video/*" class="hidden" onchange={wamPickFile} />
+    {/if}
     <Textarea
       bind:ref={input}
       bind:value={text}
       rows={1}
-      placeholder={disabled ? 'WhatsApp is not connected' : 'Message'}
-      {disabled}
+      placeholder={disabled ? 'WhatsApp is not connected (you can still schedule)' : file ? 'Add a caption' : 'Message'}
       onkeydown={wamKey}
       oninput={wamDetectMention}
       onclick={wamDetectMention}
       onblur={() => (mentionQuery = null)}
-      class="field-sizing-content max-h-40 min-h-11 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-base shadow-none focus-visible:ring-0 dark:bg-transparent md:text-[15px]"
+      class={cn(
+        'field-sizing-content max-h-40 min-h-11 resize-none rounded-none border-0 bg-transparent py-3 pr-4 text-base shadow-none focus-visible:ring-0 dark:bg-transparent md:text-[15px]',
+        editing ? 'pl-4' : 'pl-1'
+      )}
     />
+    </div>
   </div>
+  {#if !editing}
+    <Button
+      variant="ghost"
+      size="icon-lg"
+      class="size-11 shrink-0 rounded-full text-muted-foreground"
+      aria-label="Schedule message"
+      title="Schedule for later"
+      disabled={!canSend}
+      onclick={wamOpenSchedule}
+    >
+      <Clock class="size-5" />
+    </Button>
+  {/if}
   <Button
     size="icon-lg"
     class="size-11 shrink-0 rounded-full"
     aria-label={editing ? 'Save edit' : 'Send'}
-    disabled={disabled || sending || !text.trim()}
-    onclick={wamSubmit}
+    disabled={disabled || !canSend}
+    onclick={() => wamSubmit()}
   >
     {#if editing}<Check class="size-5" />{:else}<SendHorizontal class="size-5" />{/if}
   </Button>
 </footer>
+
+<Dialog.Root bind:open={scheduling}>
+  <Dialog.Content class="sm:max-w-sm">
+    <Dialog.Header>
+      <Dialog.Title>Schedule message</Dialog.Title>
+      <Dialog.Description>It's sent from the shared number at this time, attributed to you. Anyone on the team can cancel it before then.</Dialog.Description>
+    </Dialog.Header>
+    <div class="grid gap-2">
+      <Label for="wam-schedule-at">Send at</Label>
+      <Input id="wam-schedule-at" type="datetime-local" bind:value={when} min={wamLocal(new Date())} class="h-10" />
+      {#if file}<p class="text-xs text-muted-foreground">With {file.name}</p>{/if}
+    </div>
+    <Dialog.Footer>
+      <Button variant="outline" onclick={() => (scheduling = false)}>Cancel</Button>
+      <Button disabled={!when || sending} onclick={wamSchedule}><Clock /> Schedule</Button>
+    </Dialog.Footer>
+  </Dialog.Content>
+</Dialog.Root>

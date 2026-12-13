@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -59,11 +60,11 @@ func (s *WamStore) WamUpsertMessage(ctx context.Context, m *core.WamMessage) (bo
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `
-INSERT INTO wam_messages (chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, quoted_text, status, is_read, edited_at, revoked_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO wam_messages (chat_jid, id, sender_jid, sender_name, from_me, ts, kind, text, quoted_id, quoted_text, status, is_read, edited_at, revoked_at, extra)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (chat_jid, id) DO NOTHING`,
 		m.ChatJID, m.ID, m.SenderJID, m.SenderName, m.FromMe, wamMillis(m.Timestamp), m.Kind, m.Text,
-		m.QuotedID, m.QuotedText, m.Status, m.Read || m.FromMe, wamNullMillis(m.EditedAt), wamNullMillis(m.RevokedAt))
+		m.QuotedID, m.QuotedText, m.Status, m.Read || m.FromMe, wamNullMillis(m.EditedAt), wamNullMillis(m.RevokedAt), wamExtraJSON(m.WamExtra))
 	if err != nil {
 		return false, err
 	}
@@ -173,7 +174,7 @@ FROM wam_chats c `+tail, args...)
 }
 
 const wamMessageCols = `m.chat_jid, m.id, m.sender_jid, m.sender_name, m.from_me, m.ts, m.kind, m.text, m.quoted_id, m.quoted_text,
-	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL,
+	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''),
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'send' ORDER BY o.id LIMIT 1), ''),
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), '')`
 
@@ -181,9 +182,13 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	var m core.WamMessage
 	var ts int64
 	var edited, revoked sql.NullInt64
+	var extra string
 	if err := sc.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &ts, &m.Kind, &m.Text, &m.QuotedID,
-		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &m.SentBy, &m.RevokedBy); err != nil {
+		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &extra, &m.SentBy, &m.RevokedBy); err != nil {
 		return nil, err
+	}
+	if extra != "" {
+		_ = json.Unmarshal([]byte(extra), &m.WamExtra)
 	}
 	m.Timestamp = wamFromMillis(ts)
 	m.EditedAt = wamNullTime(edited)
@@ -396,4 +401,87 @@ func (s *WamStore) WamChatModeration(ctx context.Context, jid string) (*bool, er
 		return nil, err
 	}
 	return &mod.Bool, nil
+}
+
+func wamExtraJSON(e core.WamExtra) any {
+	if e.WamIsZero() {
+		return nil
+	}
+	if e.Event != nil { // responses are stored separately
+		ev := *e.Event
+		ev.Going, ev.Maybe, ev.NotGoing, ev.Mine = nil, nil, nil, ""
+		e.Event = &ev
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		return nil
+	}
+	return string(b)
+}
+
+// WamFillExtra stores structured content for a message that doesn't have it yet
+// (e.g. one received before this was kept, seen again in a history sync).
+func (s *WamStore) WamFillExtra(ctx context.Context, chatJID, id string, e core.WamExtra) error {
+	v := wamExtraJSON(e)
+	if v == nil {
+		return nil
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET extra = ? WHERE chat_jid = ? AND id = ? AND extra IS NULL`, v, chatJID, id)
+	return err
+}
+
+// WamSetExtra replaces a message's structured content (e.g. an edited or cancelled event).
+func (s *WamStore) WamSetExtra(ctx context.Context, chatJID, id string, e core.WamExtra) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET extra = ? WHERE chat_jid = ? AND id = ?`, wamExtraJSON(e), chatJID, id)
+	return err
+}
+
+// WamListCalls returns the call log (newest first): calls noted in chats.
+func (s *WamStore) WamListCalls(ctx context.Context, limit int) ([]*core.WamMessage, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+wamMessageCols+`
+FROM wam_messages m JOIN wam_chats c ON c.jid = m.chat_jid
+WHERE m.kind = 'call' ORDER BY m.ts DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*core.WamMessage
+	for rows.Next() {
+		m, err := wamScanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// WamListChatMedia returns a chat's photos and videos ("media"), documents
+// ("docs") or messages with links ("links"), newest first.
+func (s *WamStore) WamListChatMedia(ctx context.Context, chatJID, what string, limit int) ([]*core.WamMessage, error) {
+	var cond string
+	switch what {
+	case "docs":
+		cond = `m.kind = 'document'`
+	case "links":
+		cond = `m.kind = 'text' AND (m.text LIKE '%http://%' OR m.text LIKE '%https://%')`
+	default:
+		cond = `m.kind IN ('image', 'video')`
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+wamMessageCols+`
+FROM wam_messages m JOIN wam_chats c ON c.jid = m.chat_jid
+WHERE m.chat_jid = ? AND m.revoked_at IS NULL AND `+cond+` ORDER BY m.ts DESC LIMIT ?`, chatJID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*core.WamMessage
+	for rows.Next() {
+		m, err := wamScanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

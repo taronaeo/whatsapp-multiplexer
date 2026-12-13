@@ -19,6 +19,20 @@ type WamConfig struct {
 	Moderation WamModeration `json:"moderation"`
 	Hooks      WamHooks      `json:"hooks"`
 	WhatsApp   WamWhatsApp   `json:"whatsapp"`
+	Drive      WamDrive      `json:"google_drive"`
+}
+
+// WamDrive turns on "Google Drive" in the attach menu (Google Picker). It needs a
+// browser API key and the Google Cloud project number, with the Picker and Drive
+// APIs enabled, and signs in with the same OAuth client as login (Google only).
+type WamDrive struct {
+	APIKey string `json:"api_key"` // browser key, restricted to this site's URL
+	AppID  string `json:"app_id"`  // Google Cloud project number
+}
+
+// WamDriveOn reports whether the Google Drive picker can be offered.
+func (c *WamConfig) WamDriveOn() bool {
+	return c.Drive.APIKey != "" && c.Drive.AppID != "" && strings.Contains(c.OIDC.Issuer, "accounts.google.com")
 }
 
 // WamWhatsApp controls how the linked device appears in the phone's
@@ -263,11 +277,6 @@ func wamContains(list []string, v string) bool {
 		}
 	}
 	return false
-}
-
-// WamActive reports whether moderation is on and has at least one checker configured.
-func (m WamModeration) WamActive() bool {
-	return m.Enabled && (m.Endpoint != "" || len(m.URLBlocklist) > 0 || m.SafeBrowsingKeyEnv != "")
 }
 
 // WamDefaultFor is whether a chat is moderated when nobody has switched it on or off.

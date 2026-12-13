@@ -4,7 +4,10 @@ A WhatsApp Web-style inbox that lets many staff members operate **one shared org
 Staff sign in with the organisation's OAuth2/OIDC provider (Google first) instead of scanning a QR code.
 
 - **Internal attribution:** every message sent, edited or deleted through the app is recorded against the staff member's email. WhatsApp never sees this.
-- **Message hooks:** Go code that reacts to messages through a `WamCtx` (`WamReply`, `WamDelete`, `WamEdit`, `WamReact`, …).
+- **WhatsApp features:** photos, videos, voice notes and documents (send up to 16 MB, or attach from Google Drive), polls with votes, events with RSVPs, contact cards, received locations, emoji reactions, replies, @mentions, and "Forwarded" labels. Expired media is re-requested from the phone, like WhatsApp Web.
+- **Scheduled messages:** queue a message (with an attachment) for a date and time; anyone on the team can cancel it.
+- **Chat info:** tap a chat's header for the contact or group details, shared media/docs/links, scheduled messages and group members.
+- **Hooks:** Go code that reacts to messages (`WamReply`, `WamDelete`, `WamEdit`, `WamReact`, …) or incoming calls. Each hook registers itself and admins switch it on or off in the app. Built in: AI moderation, and rejecting incoming calls (the shared number only makes calls).
 - **AI moderation:** a built-in hook scans group messages with IBM Granite Guardian (or any compatible model) plus URL checks, and deletes abusive or malicious messages for everyone.
 - **Contacts:** import the organisation's address book from CSV so chats and group senders show real names instead of WhatsApp profile names.
 - **Audit log:** an append-only, hash-chained record of every action, with tamper verification and CSV export.
@@ -15,7 +18,7 @@ Staff sign in with the organisation's OAuth2/OIDC provider (Google first) instea
 Requirements: Go 1.26+ and Node 20+.
 
 ```bash
-cp config.example.json config.json      # then edit client_id, admin_emails, allowed_domains
+cp config.example.json config.json      # then edit client_id and admin_emails
 export WAM_OIDC_CLIENT_SECRET=...       # from the GCP OAuth client
 make build
 ./bin/whatsapp-multiplexer -config config.json
@@ -44,8 +47,8 @@ For frontend hot reload, run `make dev`. Vite starts on :5173 and proxies to the
 
 ## Status
 
-MVP: login/authz, admin pairing, 1:1 and group chats, history sync, send/receive text, reply, edit, delete for everyone, read receipts, attribution, audit, hooks, moderation.
+Working: login and sign-in access management, admin pairing, 1:1 and group chats, history sync, text, media, documents, polls, events, contact cards, received locations, reactions, reply, edit, delete for everyone, read receipts, scheduled messages, call rejection, attribution, audit, switchable hooks, moderation.
 
-Planned: media send/download, reactions UI, typing/presence, group management, multiple numbers.
+Planned: sending locations, typing/presence, group management, multiple numbers.
 
 > **Note:** whatsmeow is an unofficial WhatsApp Web client. Using it is subject to WhatsApp's terms, and accounts that send bulk or automated messages risk being banned.

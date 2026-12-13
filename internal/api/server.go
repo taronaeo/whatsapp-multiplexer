@@ -6,9 +6,11 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	gomime "mime"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -23,6 +25,7 @@ import (
 	"github.com/taronaeo/whatsapp-multiplexer/internal/config"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/contacts"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/hooks"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/store"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/wa"
 )
@@ -38,7 +41,14 @@ type WamMessenger interface {
 	WamProfile(ctx context.Context) (wa.WamProfile, error)
 	WamProfilePhoto(ctx context.Context) ([]byte, error)
 	WamChatPhoto(ctx context.Context, chat string) ([]byte, error)
-	WamMedia(ctx context.Context, chat, id string) ([]byte, string, error)
+	WamMedia(ctx context.Context, chat, id string) ([]byte, string, string, error)
+	WamSendMedia(ctx context.Context, actor core.WamActor, chat, caption, quotedID string, att core.WamAttachment) (*core.WamMessage, error)
+	WamSendPoll(ctx context.Context, actor core.WamActor, chat, question string, options []string, multiple bool) (*core.WamMessage, error)
+	WamVotePoll(ctx context.Context, actor core.WamActor, chat, id string, options []string) error
+	WamSendEvent(ctx context.Context, actor core.WamActor, chat string, in wa.WamEventInput) (*core.WamMessage, error)
+	WamRespondEvent(ctx context.Context, actor core.WamActor, chat, id, response string) error
+	WamSendContact(ctx context.Context, actor core.WamActor, chat, name, phone string) (*core.WamMessage, error)
+	WamChatInfo(ctx context.Context, chat string) (*core.WamChatInfo, error)
 	WamNameChats(ctx context.Context, chats []*core.WamChat)
 	WamNameMessages(ctx context.Context, msgs []*core.WamMessage)
 	WamPhoneContacts(ctx context.Context) []core.WamContact
@@ -65,6 +75,21 @@ type WamServer struct {
 	hub     *WamHub
 	static  fs.FS
 	log     *slog.Logger
+	hooks   WamHookManager
+	hookEnv hooks.WamHookEnv
+}
+
+// WamHookManager switches hooks on and off (implemented by *hooks.WamDispatcher).
+type WamHookManager interface {
+	WamStatuses() []hooks.WamHookStatus
+	WamEnable(ctx context.Context, env hooks.WamHookEnv, name string) error
+	WamDisable(name string) error
+	WamIsOn(name string) bool
+}
+
+// WamSetHooks enables Settings → Hooks.
+func (s *WamServer) WamSetHooks(m WamHookManager, env hooks.WamHookEnv) {
+	s.hooks, s.hookEnv = m, env
 }
 
 func WamNewServer(cfg *config.WamConfig, st *store.WamStore, auditor *audit.WamAuditor, a WamUserResolver, m WamMessenger, hub *WamHub, static fs.FS, log *slog.Logger) *WamServer {
@@ -86,6 +111,17 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("POST /api/chats/{jid}/messages", s.wamUser(s.wamSend))
 	mux.Handle("POST /api/chats/{jid}/read", s.wamUser(s.wamRead))
 	mux.Handle("PATCH /api/chats/{jid}/messages/{id}", s.wamUser(s.wamEdit))
+	mux.Handle("GET /api/scheduled", s.wamUser(s.wamScheduledList))
+	mux.Handle("POST /api/chats/{jid}/polls", s.wamUser(s.wamSendPoll))
+	mux.Handle("POST /api/chats/{jid}/messages/{id}/vote", s.wamUser(s.wamVotePoll))
+	mux.Handle("POST /api/chats/{jid}/events", s.wamUser(s.wamSendEvent))
+	mux.Handle("GET /api/calls", s.wamUser(s.wamListCalls))
+	mux.Handle("GET /api/chats/{jid}/info", s.wamUser(s.wamChatInfo))
+	mux.Handle("GET /api/chats/{jid}/media", s.wamUser(s.wamChatMedia))
+	mux.Handle("POST /api/chats/{jid}/messages/{id}/rsvp", s.wamUser(s.wamRespondEvent))
+	mux.Handle("POST /api/chats/{jid}/contact-cards", s.wamUser(s.wamSendContact))
+	mux.Handle("POST /api/chats/{jid}/scheduled", s.wamUser(s.wamSchedule))
+	mux.Handle("DELETE /api/scheduled/{id}", s.wamUser(s.wamScheduledCancel))
 	mux.Handle("DELETE /api/chats/{jid}/messages/{id}", s.wamUser(s.wamRevoke))
 	mux.Handle("POST /api/chats/{jid}/messages/{id}/react", s.wamUser(s.wamReact))
 	mux.Handle("GET /api/chats/{jid}/messages/{id}/attribution", s.wamUser(s.wamAttribution))
@@ -106,6 +142,8 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("POST /api/admin/wa/pair", s.wamAdmin(s.wamPair))
 	mux.Handle("POST /api/admin/wa/pair-phone", s.wamAdmin(s.wamPairPhone))
 	mux.Handle("POST /api/admin/wa/logout", s.wamAdmin(s.wamWALogout))
+	mux.Handle("GET /api/admin/hooks", s.wamAdmin(s.wamHookList))
+	mux.Handle("PUT /api/admin/hooks/{name}", s.wamAdmin(s.wamHookSwitch))
 	mux.Handle("GET /api/admin/access", s.wamAdmin(s.wamAccessList))
 	mux.Handle("POST /api/admin/access", s.wamAdmin(s.wamAccessAdd))
 	mux.Handle("DELETE /api/admin/access/{email}", s.wamAdmin(s.wamAccessRevoke))
@@ -122,13 +160,27 @@ func (s *WamServer) WamHandler() http.Handler {
 
 // ---- middleware ----
 
+// wamCSP is the page's content security policy. With Google Drive on, Google's
+// sign-in and Picker scripts, frames and API are allowed too.
+func (s *WamServer) wamCSP() string {
+	script, style, connect, frame := "'self'", "'self' 'unsafe-inline'", "'self'", "'none'"
+	if s.cfg.WamDriveOn() {
+		script += " https://apis.google.com https://accounts.google.com"
+		style += " https://accounts.google.com"
+		connect += " https://www.googleapis.com https://content.googleapis.com https://accounts.google.com"
+		frame = "https://docs.google.com https://drive.google.com https://accounts.google.com https://content.googleapis.com"
+	}
+	return "default-src 'self'; script-src " + script + "; style-src " + style + "; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src " + connect +
+		"; frame-src " + frame + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
+
 func (s *WamServer) wamSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", s.wamCSP())
 		if s.cfg.WamSecureCookies() {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
@@ -198,6 +250,8 @@ func (s *WamServer) wamActionError(w http.ResponseWriter, err error) {
 		wamError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, wa.WamErrNotGroupAdmin), errors.Is(err, wa.WamErrCannotRevoke), errors.Is(err, wa.WamErrNotOwn):
 		wamError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, wa.WamErrMediaTooBig):
+		wamError(w, http.StatusRequestEntityTooLarge, err.Error())
 	case errors.Is(err, wa.WamErrEditWindow), errors.Is(err, wa.WamErrAlreadyPaired), errors.Is(err, wa.WamErrNotPairing):
 		wamError(w, http.StatusConflict, err.Error())
 	default:
@@ -211,6 +265,7 @@ func wamPublicMessage(m *core.WamMessage) *core.WamMessage {
 	if m.RevokedAt != nil {
 		c := *m
 		c.Text, c.QuotedText = "", ""
+		c.WamExtra, c.Poll = core.WamExtra{}, nil
 		return &c
 	}
 	return m
@@ -227,8 +282,17 @@ func (s *WamServer) wamPublicConfig(w http.ResponseWriter, _ *http.Request) {
 	wamJSON(w, http.StatusOK, map[string]any{
 		"org_name": s.cfg.Org.Name, "logo_url": s.cfg.Org.LogoURL, "provider_name": s.cfg.OIDC.ProviderName,
 		// The chat header's moderation switch: whether it does anything, and what unset chats default to.
-		"moderation_active": s.cfg.Moderation.WamActive(), "moderation_scope": s.cfg.Moderation.Scope,
+		"moderation_active": s.hooks != nil && s.hooks.WamIsOn("moderation"), "moderation_scope": s.cfg.Moderation.Scope,
+		"drive": s.wamDriveConfig(),
 	})
+}
+
+// wamDriveConfig is what the browser needs for the Google Drive picker (all public values).
+func (s *WamServer) wamDriveConfig() any {
+	if !s.cfg.WamDriveOn() {
+		return nil
+	}
+	return map[string]string{"client_id": s.cfg.OIDC.ClientID, "api_key": s.cfg.Drive.APIKey, "app_id": s.cfg.Drive.AppID}
 }
 
 func (s *WamServer) wamMe(w http.ResponseWriter, _ *http.Request, u *auth.WamUser) {
@@ -272,16 +336,57 @@ func (s *WamServer) wamListMessages(w http.ResponseWriter, r *http.Request, _ *a
 	wamJSON(w, http.StatusOK, out)
 }
 
-func (s *WamServer) wamSend(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
-	var body struct {
-		Text     string `json:"text"`
-		QuotedID string `json:"quoted_id"`
+// wamMessageForm reads a message to send: JSON {text, quoted_id}, or a
+// multipart form with text, quoted_id, an optional file and (when scheduling) send_at.
+func (s *WamServer) wamMessageForm(w http.ResponseWriter, r *http.Request) (text, quotedID, sendAt string, att *core.WamAttachment, err error) {
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		var body struct {
+			Text     string `json:"text"`
+			QuotedID string `json:"quoted_id"`
+			SendAt   string `json:"send_at"`
+		}
+		if err := wamDecode(r, &body); err != nil {
+			return "", "", "", nil, errors.New("invalid JSON")
+		}
+		return body.Text, body.QuotedID, body.SendAt, nil, nil
 	}
-	if err := wamDecode(r, &body); err != nil {
-		wamError(w, http.StatusBadRequest, "invalid JSON")
+	r.Body = http.MaxBytesReader(w, r.Body, wa.WamMaxAttachment+1<<20)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return "", "", "", nil, wa.WamErrMediaTooBig
+		}
+		return "", "", "", nil, errors.New("invalid upload")
+	}
+	defer r.MultipartForm.RemoveAll()
+	text, quotedID, sendAt = r.FormValue("text"), r.FormValue("quoted_id"), r.FormValue("send_at")
+	f, hdr, ferr := r.FormFile("file")
+	if ferr == nil {
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, wa.WamMaxAttachment+1))
+		if err != nil {
+			return "", "", "", nil, errors.New("reading the file failed")
+		}
+		if len(data) > wa.WamMaxAttachment {
+			return "", "", "", nil, wa.WamErrMediaTooBig
+		}
+		att = &core.WamAttachment{Name: hdr.Filename, Mime: hdr.Header.Get("Content-Type"), Data: data}
+	}
+	return text, quotedID, sendAt, att, nil
+}
+
+func (s *WamServer) wamSend(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	text, quotedID, _, att, err := s.wamMessageForm(w, r)
+	if err != nil {
+		s.wamActionError(w, err)
 		return
 	}
-	m, err := s.wa.WamSendText(r.Context(), u.WamActor(), wamChatParam(r), body.Text, body.QuotedID)
+	var m *core.WamMessage
+	if att != nil {
+		m, err = s.wa.WamSendMedia(r.Context(), u.WamActor(), wamChatParam(r), text, quotedID, *att)
+	} else {
+		m, err = s.wa.WamSendText(r.Context(), u.WamActor(), wamChatParam(r), text, quotedID)
+	}
 	if err != nil {
 		s.wamActionError(w, err)
 		return
@@ -390,15 +495,25 @@ func (s *WamServer) wamChatPhoto(w http.ResponseWriter, r *http.Request, _ *auth
 	w.Write(photo)
 }
 
-// wamMessageMedia serves a message's sticker or photo. 404 means there is none
-// to show, 410 that WhatsApp no longer has the file, 503 that it can't be
-// fetched right now.
+// wamInlineMime are the types browsers may display directly; anything else is
+// served as a download so an uploaded HTML/SVG file can never run in our origin.
+var wamInlineMime = map[string]bool{
+	"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true,
+	"video/mp4": true, "video/3gpp": true, "audio/ogg": true, "audio/mpeg": true, "audio/mp4": true, "audio/aac": true,
+}
+
+// wamMessageMedia serves a message's file. 404 means there is none, 410 that
+// WhatsApp no longer has it, 413 that it's too large, 503 that it can't be
+// fetched right now. ?download=1 forces a download.
 func (s *WamServer) wamMessageMedia(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
 	jid, _ := url.PathUnescape(r.PathValue("jid"))
-	data, mime, err := s.wa.WamMedia(r.Context(), jid, r.PathValue("id"))
+	data, mime, name, err := s.wa.WamMedia(r.Context(), jid, r.PathValue("id"))
 	switch {
 	case errors.Is(err, wa.WamErrNoMedia):
 		http.NotFound(w, r)
+		return
+	case errors.Is(err, wa.WamErrMediaTooBig):
+		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 		return
 	case errors.Is(err, wa.WamErrMediaGone):
 		http.Error(w, "media expired", http.StatusGone)
@@ -408,9 +523,18 @@ func (s *WamServer) wamMessageMedia(w http.ResponseWriter, r *http.Request, _ *a
 		http.Error(w, "media unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if !strings.HasPrefix(mime, "image/") { // only inline images are served from here
-		http.NotFound(w, r)
-		return
+	base, _, _ := strings.Cut(mime, ";")
+	if !wamInlineMime[base] || r.URL.Query().Get("download") != "" {
+		if name == "" {
+			name = "file"
+			if exts, _ := gomime.ExtensionsByType(base); len(exts) > 0 {
+				name += exts[0]
+			}
+		}
+		w.Header().Set("Content-Disposition", gomime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		if !wamInlineMime[base] {
+			mime = "application/octet-stream"
+		}
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -431,6 +555,287 @@ func (s *WamServer) wamParticipants(w http.ResponseWriter, r *http.Request, _ *a
 		return
 	}
 	wamJSON(w, http.StatusOK, list)
+}
+
+// ---- polls ----
+
+func (s *WamServer) wamSendPoll(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Question string   `json:"question"`
+		Options  []string `json:"options"`
+		Multiple bool     `json:"multiple"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := s.wa.WamSendPoll(r.Context(), u.WamActor(), wamChatParam(r), body.Question, body.Options, body.Multiple)
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, m)
+}
+
+func (s *WamServer) wamVotePoll(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Options []string `json:"options"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.wa.WamVotePoll(r.Context(), u.WamActor(), wamChatParam(r), r.PathValue("id"), body.Options); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamChatInfo(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	info, err := s.wa.WamChatInfo(r.Context(), wamChatParam(r))
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, info)
+}
+
+func (s *WamServer) wamChatMedia(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	msgs, err := s.store.WamListChatMedia(r.Context(), wamChatParam(r), r.URL.Query().Get("kind"), 60)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "list media failed")
+		return
+	}
+	s.wa.WamNameMessages(r.Context(), msgs)
+	if msgs == nil {
+		msgs = []*core.WamMessage{}
+	}
+	wamJSON(w, http.StatusOK, msgs)
+}
+
+func (s *WamServer) wamListCalls(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	msgs, err := s.store.WamListCalls(r.Context(), 200)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "list calls failed")
+		return
+	}
+	s.wa.WamNameMessages(r.Context(), msgs)
+	out := make([]*core.WamMessage, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, wamPublicMessage(m))
+	}
+	wamJSON(w, http.StatusOK, out)
+}
+
+// ---- events and contact cards ----
+
+func (s *WamServer) wamSendEvent(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Name        string     `json:"name"`
+		Description string     `json:"description"`
+		Location    string     `json:"location"`
+		JoinLink    string     `json:"join_link"`
+		Start       time.Time  `json:"start"`
+		End         *time.Time `json:"end"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := s.wa.WamSendEvent(r.Context(), u.WamActor(), wamChatParam(r), wa.WamEventInput{
+		Name: body.Name, Description: body.Description, Location: body.Location, JoinLink: body.JoinLink, Start: body.Start, End: body.End,
+	})
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, m)
+}
+
+func (s *WamServer) wamRespondEvent(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Response string `json:"response"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.wa.WamRespondEvent(r.Context(), u.WamActor(), wamChatParam(r), r.PathValue("id"), body.Response); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamSendContact(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Name  string `json:"name"`
+		Phone string `json:"phone"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := s.wa.WamSendContact(r.Context(), u.WamActor(), wamChatParam(r), body.Name, body.Phone)
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, m)
+}
+
+// ---- scheduled messages ----
+
+func (s *WamServer) wamScheduledList(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	list, err := s.store.WamListScheduled(r.Context(), r.URL.Query().Get("chat_jid"))
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "listing scheduled messages failed")
+		return
+	}
+	wamJSON(w, http.StatusOK, list)
+}
+
+// wamSchedule stores a message (text and/or a file) to send at send_at.
+func (s *WamServer) wamSchedule(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	text, quotedID, sendAtStr, att, err := s.wamMessageForm(w, r)
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	jid := wamChatParam(r)
+	if !strings.HasSuffix(jid, "@g.us") && !strings.HasSuffix(jid, "@s.whatsapp.net") {
+		wamError(w, http.StatusBadRequest, "invalid chat")
+		return
+	}
+	sendAt, err := time.Parse(time.RFC3339, sendAtStr)
+	now := time.Now()
+	switch {
+	case err != nil:
+		wamError(w, http.StatusBadRequest, "send_at must be a date and time, like 2026-12-24T09:00:00+08:00")
+		return
+	case sendAt.Before(now.Add(-time.Minute)):
+		wamError(w, http.StatusBadRequest, "that time has already passed")
+		return
+	case sendAt.After(now.AddDate(1, 0, 0)):
+		wamError(w, http.StatusBadRequest, "messages can be scheduled up to a year ahead")
+		return
+	}
+	text = strings.TrimRight(text, " \t\r\n")
+	if att == nil && strings.TrimSpace(text) == "" {
+		wamError(w, http.StatusBadRequest, "add a message or a file")
+		return
+	}
+	if len(text) > wa.WamMaxTextLen {
+		wamError(w, http.StatusBadRequest, "message is too long")
+		return
+	}
+	sc, err := s.store.WamAddScheduled(r.Context(), &core.WamScheduled{
+		ChatJID: jid, Text: text, QuotedID: quotedID, SendAt: sendAt, CreatedBy: u.Email, CreatedSub: u.Sub,
+	}, att)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "saving the scheduled message failed")
+		return
+	}
+	details := map[string]any{"send_at": sendAt, "length": len(text)}
+	if att != nil {
+		details["file_name"], details["size"] = att.Name, len(att.Data)
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "scheduled.created", fmt.Sprintf("%s/scheduled/%d", jid, sc.ID), details)
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtScheduled, Data: map[string]any{"chat_jid": jid}})
+	wamJSON(w, http.StatusOK, sc)
+}
+
+func (s *WamServer) wamScheduledCancel(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		wamError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	sc, err := s.store.WamGetScheduled(r.Context(), id)
+	if err != nil {
+		wamError(w, http.StatusNotFound, "scheduled message not found")
+		return
+	}
+	ok, err := s.store.WamCancelScheduled(r.Context(), id)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "cancelling failed")
+		return
+	}
+	if !ok {
+		wamError(w, http.StatusConflict, "this message is already being sent or was sent")
+		return
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "scheduled.cancelled", fmt.Sprintf("%s/scheduled/%d", sc.ChatJID, id), map[string]any{"created_by": sc.CreatedBy})
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtScheduled, Data: map[string]any{"chat_jid": sc.ChatJID}})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- hooks (Settings → Hooks) ----
+
+func (s *WamServer) wamHookStatuses() []hooks.WamHookStatus {
+	if s.hooks == nil {
+		return []hooks.WamHookStatus{}
+	}
+	return s.hooks.WamStatuses()
+}
+
+func (s *WamServer) wamHookList(w http.ResponseWriter, _ *http.Request, _ *auth.WamUser) {
+	wamJSON(w, http.StatusOK, s.wamHookStatuses())
+}
+
+// wamPublishHooks tells every browser which hooks are on (errors stay admin-only).
+func (s *WamServer) wamPublishHooks() {
+	on := map[string]bool{}
+	for _, h := range s.wamHookStatuses() {
+		on[h.Name] = h.On
+	}
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtHooksUpdated, Data: on})
+}
+
+// wamHookSwitch turns a hook on or off. Turning on builds and test-runs the hook
+// first; if that fails the hook stays off and the error is returned at once.
+func (s *WamServer) wamHookSwitch(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		On *bool `json:"on"`
+	}
+	if err := wamDecode(r, &body); err != nil || body.On == nil {
+		wamError(w, http.StatusBadRequest, `body must be {"on": true|false}`)
+		return
+	}
+	if s.hooks == nil {
+		wamError(w, http.StatusNotFound, "unknown hook")
+		return
+	}
+	name := r.PathValue("name")
+	var err error
+	if *body.On {
+		err = s.hooks.WamEnable(r.Context(), s.hookEnv, name)
+	} else {
+		err = s.hooks.WamDisable(name)
+	}
+	if errors.Is(err, hooks.WamErrUnknownHook) {
+		wamError(w, http.StatusNotFound, "unknown hook")
+		return
+	}
+	if err != nil {
+		_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "hook.enable_failed", name, map[string]any{"error": err.Error()})
+		s.wamPublishHooks()
+		wamError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := s.store.WamSetHookSwitch(r.Context(), name, *body.On, u.Email); err != nil {
+		s.log.Error("saving hook switch", "hook", name, "err", err)
+		wamError(w, http.StatusInternalServerError, "the hook switched, but saving the setting failed; it will revert on restart")
+		return
+	}
+	action := "hook.disabled"
+	if *body.On {
+		action = "hook.enabled"
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), action, name, nil)
+	s.wamPublishHooks()
+	wamJSON(w, http.StatusOK, s.wamHookStatuses())
 }
 
 // ---- sign-in access (Settings → Access) ----
