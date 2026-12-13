@@ -95,7 +95,7 @@
     <Button variant="ghost" size="icon-lg" class="rounded-full md:hidden" aria-label="Back" onclick={() => (wamState.activeJid = null)}>
       <ArrowLeft class="size-5" />
     </Button>
-    <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} size="md" />
+    <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} size="md" photo />
     <div class="min-w-0 flex-1 pl-1">
       <div class="truncate font-semibold">{wamChatTitle(chat)}</div>
       <div class="truncate text-xs text-muted-foreground">{subtitle}</div>

@@ -80,3 +80,13 @@ whatsmeow's own tables (`whatsmeow_*`) live in the same SQLite file and hold the
   - `web/src/components/*.svelte` (screens).
   - `web/src/lib/{api,state.svelte,socket,format,session}.js` (data, state, WebSocket).
   - Our own functions keep the `wam` prefix.
+
+## Phone numbers and LIDs
+
+WhatsApp sometimes addresses a person by a private ID (`…@lid`) instead of their phone number. Messages are stored under the phone-number JID whenever the mapping is known. Chats or group senders that arrived before the mapping was known are merged into the phone-number chat:
+- at startup,
+- on connect,
+- after each history sync,
+
+using whatsmeow's `whatsmeow_lid_map` table (`store.WamMergeLIDs`). This stops one person appearing as two chats, and lets contact names match group senders.
+

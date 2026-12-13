@@ -25,7 +25,7 @@
         </div>
       {/if}
       <Card.Title class="text-xl">{wamState.config?.org_name}</Card.Title>
-      <Card.Description>Sign in with your organisation account to access the shared WhatsApp inbox.</Card.Description>
+      <Card.Description>Login with your organisation account.</Card.Description>
     </Card.Header>
     <Card.Content class="space-y-4">
       {#if error}

@@ -69,7 +69,7 @@
 
 <section class="flex h-full min-h-0 flex-col">
   <header class="flex items-center gap-1 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-2 md:max-w-3xl md:px-6 md:pr-5">
-    <h1 class="flex-1 text-2xl font-semibold tracking-tight">Contacts</h1>
+    <h1 class="flex-1 text-2xl font-semibold tracking-tight">{visible.length} {visible.length === 1 ? 'Contact' : 'Contacts'}</h1>
     {#if isAdmin}
       <Button variant="ghost" size="icon-lg" class="rounded-full sm:hidden" aria-label="Import CSV" onclick={() => (importOpen = true)}><Upload class="size-5" /></Button>
       <Button variant="ghost" size="icon-lg" class="rounded-full sm:hidden" aria-label="Add contact" onclick={() => wamEdit(null)}><UserPlus class="size-5" /></Button>
@@ -85,9 +85,6 @@
       <Search class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input type="search" placeholder="Search name, phone or notes" bind:value={query} class="h-10 rounded-full border-transparent bg-muted pl-10 text-base md:text-sm" />
     </div>
-    <p class="mt-2 px-1 text-xs text-muted-foreground">
-      {wamState.contacts.length} {wamState.contacts.length === 1 ? 'contact' : 'contacts'} · names here replace WhatsApp profile names in chats
-    </p>
   </div>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4 md:px-4">
@@ -97,7 +94,7 @@
         {#each g.items as c (c.jid)}
           <li class="flex items-center rounded-xl transition-colors hover:bg-muted/60">
             <button class="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5 text-left" onclick={() => wamMessageContact(c.jid)}>
-              <Avatar jid={c.jid} name={c.name} />
+              <Avatar jid={c.jid} name={c.name} photo />
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium">{c.name}</div>
                 <div class="truncate text-sm text-muted-foreground">

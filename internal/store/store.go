@@ -132,6 +132,15 @@ CREATE TABLE wam_contacts (
 );
 CREATE INDEX wam_contacts_name ON wam_contacts (name COLLATE NOCASE);
 `,
+	// v3: chat profile photo thumbnails, cached so WhatsApp isn't queried on every page load.
+	`
+CREATE TABLE wam_avatars (
+	jid        TEXT PRIMARY KEY,
+	picture_id TEXT NOT NULL DEFAULT '',
+	photo      BLOB,
+	fetched_at INTEGER NOT NULL
+);
+`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

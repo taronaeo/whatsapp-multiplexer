@@ -117,7 +117,7 @@
           )}
           onclick={() => wamOpenChat(chat.jid)}
         >
-          <Avatar jid={chat.jid} name={wamChatTitle(chat)} group={chat.is_group} />
+          <Avatar jid={chat.jid} name={wamChatTitle(chat)} group={chat.is_group} photo />
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline justify-between gap-2">
               <span class="truncate font-medium">{wamChatTitle(chat)}</span>

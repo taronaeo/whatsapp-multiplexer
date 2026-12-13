@@ -72,6 +72,7 @@ type WamClient struct {
 	adminCache map[string]wamAdminEntry
 
 	profile wamProfileCache
+	avatars wamAvatars
 }
 
 type wamAdminEntry struct {
@@ -129,6 +130,7 @@ func (c *WamClient) WamStart(ctx context.Context) error {
 		c.log.Warn("WhatsApp is not paired: an admin must open the Settings page")
 		return nil
 	}
+	c.wamMergeLIDs() // tidy chats stored before their phone number was known
 	c.wamSetStatus(WamStatus{State: WamStateConnecting, JID: cli.Store.ID.ToNonAD().String()})
 	return cli.ConnectContext(ctx)
 }

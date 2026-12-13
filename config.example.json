@@ -42,5 +42,9 @@
     "workers": 4,
     "timeout_ms": 15000,
     "queue_size": 256
+  },
+  "whatsapp": {
+    "device_name": "Acme Corp",
+    "platform": "desktop"
   }
 }
