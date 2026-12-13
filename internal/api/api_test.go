@@ -49,6 +49,15 @@ func (f *wamFakeWA) WamProfile(context.Context) (wa.WamProfile, error) {
 	return wa.WamProfile{State: "connected", JID: "6511112222@s.whatsapp.net", Phone: "6511112222", Name: "Acme Support", About: "Hi"}, nil
 }
 func (f *wamFakeWA) WamProfilePhoto(context.Context) ([]byte, error) { return nil, wa.WamErrNoPhoto }
+func (f *wamFakeWA) WamMedia(_ context.Context, chat, id string) ([]byte, string, error) {
+	switch id {
+	case "STK":
+		return []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp", nil
+	case "OLD":
+		return nil, "", wa.WamErrMediaGone
+	}
+	return nil, "", wa.WamErrNoMedia
+}
 func (f *wamFakeWA) WamChatPhoto(_ context.Context, jid string) ([]byte, error) {
 	if jid == "1@s.whatsapp.net" {
 		return []byte("\xff\xd8\xff\xe0jpeg"), nil
@@ -253,6 +262,14 @@ func TestWamAPIProfile(t *testing.T) {
 	}
 	if r := wamDo(h, "GET", "/api/chats/2@s.whatsapp.net/photo", "user", "", false); r.Code != 404 {
 		t.Fatalf("chat without photo = %d", r.Code)
+	}
+	for id, want := range map[string]int{"STK": 200, "OLD": 410, "TXT": 404} {
+		if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/messages/"+id+"/media", "user", "", false); r.Code != want {
+			t.Fatalf("media %s = %d, want %d", id, r.Code, want)
+		}
+	}
+	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", "", "", false); r.Code != 401 {
+		t.Fatalf("unauthenticated media = %d", r.Code)
 	}
 	// Linking stays admin-only.
 	for _, p := range []string{"/api/admin/wa/pair", "/api/admin/wa/logout"} {

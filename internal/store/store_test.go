@@ -149,7 +149,8 @@ func TestWamMergeLIDs(t *testing.T) {
 	put(lid, "B", lid, "newer", t0.Add(time.Minute), false)
 	put(lid, "A", lid, "dup", t0, false)                  // same message seen under both IDs
 	put("222@lid", "C", "222@lid", "only lid", t0, false) // no phone-number chat yet
-	put("9@g.us", "D", "111@lid", "in group", t0, true)   // group sender by LID
+	put("9@g.us", "D", "111@lid", "in group", t0, true)
+	st.DB.ExecContext(ctx, `UPDATE wam_messages SET sender_name = '111' WHERE id = 'D'`) // name was just the LID   // group sender by LID
 
 	merged, err := st.WamMergeLIDs(ctx)
 	if err != nil || len(merged) != 2 {
@@ -169,10 +170,42 @@ func TestWamMergeLIDs(t *testing.T) {
 	if c2, err := st.WamGetChat(ctx, "6580000002@s.whatsapp.net"); err != nil || c2.Name != "+6580000002" {
 		t.Fatalf("moved chat: %+v %v", c2, err)
 	}
-	if m, _ := st.WamGetMessage(ctx, "9@g.us", "D"); m.SenderJID != pn {
-		t.Fatalf("group sender not mapped: %s", m.SenderJID)
+	if m, _ := st.WamGetMessage(ctx, "9@g.us", "D"); m.SenderJID != pn || m.SenderName != "+6580000001" {
+		t.Fatalf("group sender not mapped: %s %q", m.SenderJID, m.SenderName)
 	}
 	if again, _ := st.WamMergeLIDs(ctx); len(again) != 0 {
 		t.Fatalf("second run should be a no-op: %v", again)
+	}
+}
+
+func TestWamMediaStorage(t *testing.T) {
+	ctx := context.Background()
+	st, err := WamOpen(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.WamClose()
+	chat := "1@s.whatsapp.net"
+	at := time.Now().Truncate(time.Millisecond)
+	// Stored without media first (e.g. before this column existed), then seen again with it.
+	st.WamUpsertMessage(ctx, &core.WamMessage{ChatJID: chat, ID: "S", Timestamp: at, Kind: "sticker"})
+	if m, _ := st.WamGetMessage(ctx, chat, "S"); m.HasMedia {
+		t.Fatal("no media yet")
+	}
+	if ok, _ := st.WamUpsertMessage(ctx, &core.WamMessage{ChatJID: chat, ID: "S", Timestamp: at, Kind: "sticker", Media: []byte{1, 2}}); ok {
+		t.Fatal("re-seen message should not count as new")
+	}
+	if m, _ := st.WamGetMessage(ctx, chat, "S"); !m.HasMedia {
+		t.Fatal("media should be backfilled")
+	}
+	if kind, raw, err := st.WamGetMediaInfo(ctx, chat, "S"); err != nil || kind != "sticker" || len(raw) != 2 {
+		t.Fatalf("media info: %s %v %v", kind, raw, err)
+	}
+	if _, _, err := st.WamGetCachedMedia(ctx, chat, "S"); err != WamErrNotFound {
+		t.Fatalf("cache should be empty: %v", err)
+	}
+	st.WamPutCachedMedia(ctx, chat, "S", "image/webp", []byte("x"))
+	if mime, data, err := st.WamGetCachedMedia(ctx, chat, "S"); err != nil || mime != "image/webp" || string(data) != "x" {
+		t.Fatalf("cached: %s %s %v", mime, data, err)
 	}
 }

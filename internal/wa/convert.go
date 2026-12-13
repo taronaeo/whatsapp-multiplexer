@@ -5,7 +5,40 @@ import (
 	"strings"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"google.golang.org/protobuf/proto"
 )
+
+// wamHistoryStatus maps the delivery state of one of our own messages in a
+// history sync to our status names ("" = leave as is).
+func wamHistoryStatus(st waWeb.WebMessageInfo_Status) string {
+	switch {
+	case st >= waWeb.WebMessageInfo_READ:
+		return "read"
+	case st == waWeb.WebMessageInfo_DELIVERY_ACK:
+		return "delivered"
+	}
+	return ""
+}
+
+// wamMediaOf serializes the media part of a message we can show inline
+// (stickers and photos), keeping the keys needed to download it later.
+func wamMediaOf(m *waE2E.Message) []byte {
+	var part proto.Message
+	switch {
+	case m.GetStickerMessage() != nil:
+		part = m.GetStickerMessage()
+	case m.GetImageMessage() != nil:
+		part = m.GetImageMessage()
+	default:
+		return nil
+	}
+	b, err := proto.Marshal(part)
+	if err != nil {
+		return nil
+	}
+	return b
+}
 
 // wamExtract returns (kind, text, contextInfo) for a message's content.
 // kind is "" for content we do not show as a chat message (reactions, protocol

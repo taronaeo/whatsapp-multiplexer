@@ -69,7 +69,18 @@ ON CONFLICT (chat_jid, id) DO NOTHING`,
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
+		if m.Media != nil { // backfill download info for messages stored before it was kept
+			if _, err := tx.ExecContext(ctx, `UPDATE wam_messages SET media = ? WHERE chat_jid = ? AND id = ? AND media IS NULL`,
+				m.Media, m.ChatJID, m.ID); err != nil {
+				return false, err
+			}
+		}
 		return false, tx.Commit()
+	}
+	if m.Media != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE wam_messages SET media = ? WHERE chat_jid = ? AND id = ?`, m.Media, m.ChatJID, m.ID); err != nil {
+			return false, err
+		}
 	}
 	if err := wamEnsureChat(ctx, tx, m.ChatJID, m.IsGroup); err != nil {
 		return false, err
@@ -158,7 +169,7 @@ FROM wam_chats c `+tail, args...)
 }
 
 const wamMessageCols = `m.chat_jid, m.id, m.sender_jid, m.sender_name, m.from_me, m.ts, m.kind, m.text, m.quoted_id, m.quoted_text,
-	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group,
+	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL,
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'send' ORDER BY o.id LIMIT 1), ''),
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), '')`
 
@@ -167,7 +178,7 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	var ts int64
 	var edited, revoked sql.NullInt64
 	if err := sc.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &ts, &m.Kind, &m.Text, &m.QuotedID,
-		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.SentBy, &m.RevokedBy); err != nil {
+		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &m.SentBy, &m.RevokedBy); err != nil {
 		return nil, err
 	}
 	m.Timestamp = wamFromMillis(ts)

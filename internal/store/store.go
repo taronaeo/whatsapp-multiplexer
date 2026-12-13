@@ -141,6 +141,17 @@ CREATE TABLE wam_avatars (
 	fetched_at INTEGER NOT NULL
 );
 `,
+	// v4: media messages keep their download info; fetched files are cached.
+	`
+ALTER TABLE wam_messages ADD COLUMN media BLOB;
+CREATE TABLE wam_media (
+	chat_jid TEXT NOT NULL,
+	id       TEXT NOT NULL,
+	mime     TEXT NOT NULL,
+	data     BLOB NOT NULL,
+	PRIMARY KEY (chat_jid, id)
+);
+`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

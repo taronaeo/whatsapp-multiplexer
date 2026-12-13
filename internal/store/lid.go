@@ -52,11 +52,16 @@ SELECT m.p, '+' || substr(m.p, 1, instr(m.p, '@') - 1), 0 FROM wam_chats c JOIN 
 ON CONFLICT (jid) DO NOTHING`,
 		m + `UPDATE OR IGNORE wam_messages SET chat_jid = m.p FROM m WHERE wam_messages.chat_jid = m.l`,
 		m + `DELETE FROM wam_messages WHERE chat_jid IN (SELECT l FROM m)`, // copies already present under the phone number
+		m + `UPDATE OR IGNORE wam_media SET chat_jid = m.p FROM m WHERE wam_media.chat_jid = m.l`,
+		m + `DELETE FROM wam_media WHERE chat_jid IN (SELECT l FROM m)`,
 		m + `UPDATE wam_outgoing_actions SET chat_jid = m.p FROM m WHERE wam_outgoing_actions.chat_jid = m.l`,
 		m + `UPDATE wam_chats SET last_msg_at = c.last_msg_at, last_msg_text = c.last_msg_text, last_msg_from_me = c.last_msg_from_me
 FROM (SELECT m.p, c.* FROM wam_chats c JOIN m ON c.jid = m.l) c
 WHERE wam_chats.jid = c.p AND c.last_msg_at > wam_chats.last_msg_at`,
 		m + `DELETE FROM wam_chats WHERE jid IN (SELECT l FROM m)`,
+		// Names that were only the private ID: show the phone number instead.
+		m + `UPDATE wam_messages SET sender_name = '+' || substr(m.p, 1, instr(m.p, '@') - 1)
+FROM m WHERE wam_messages.sender_jid = m.p AND wam_messages.sender_name = substr(m.l, 1, instr(m.l, '@') - 1)`,
 	}
 	for i, q := range steps {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
