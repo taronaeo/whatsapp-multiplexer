@@ -29,7 +29,10 @@ func (c *WamClient) wamHandleEvent(raw any) {
 		}
 		st.PushName = cli.Store.PushName
 		c.wamSetStatus(st)
-		go c.wamSyncGroups()
+		go func() {
+			c.wamSyncGroups()
+			c.wamMergeLIDs()
+		}()
 	case *events.Disconnected:
 		if c.WamStatus().State == WamStateConnected {
 			c.wamSetStatus(WamStatus{State: WamStateDisconnected, JID: c.WamStatus().JID})
@@ -70,6 +73,39 @@ func (c *WamClient) wamNormalizeChat(ctx context.Context, src types.MessageSourc
 		return pn.ToNonAD()
 	}
 	return chat
+}
+
+// wamNormalizeUser maps a person's LID to their phone-number JID when it is known.
+func (c *WamClient) wamNormalizeUser(ctx context.Context, jid, alt types.JID) types.JID {
+	jid = jid.ToNonAD()
+	if jid.Server != types.HiddenUserServer {
+		return jid
+	}
+	if alt.Server == types.DefaultUserServer {
+		return alt.ToNonAD()
+	}
+	if pn, err := c.wamClient().Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
+		return pn.ToNonAD()
+	}
+	return jid
+}
+
+// wamMergeLIDs folds chats and senders stored under a LID into the phone-number
+// chat once WhatsApp has told us the mapping. Reports whether anything changed.
+func (c *WamClient) wamMergeLIDs() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	merged, err := c.store.WamMergeLIDs(ctx)
+	if err != nil {
+		c.log.Warn("merge lid chats", "err", err)
+		return false
+	}
+	if len(merged) == 0 {
+		return false
+	}
+	c.log.Info("merged lid chats into phone-number chats", "chats", len(merged))
+	c.sink.WamPublish(core.WamEvent{Type: core.WamEvtChatsResync})
+	return true
 }
 
 // wamDisplayName finds the best display name for a user JID.
@@ -131,7 +167,7 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 	m := &core.WamMessage{
 		ChatJID:   chatStr,
 		ID:        evt.Info.ID,
-		SenderJID: evt.Info.Sender.ToNonAD().String(),
+		SenderJID: c.wamNormalizeUser(ctx, evt.Info.Sender, evt.Info.SenderAlt).String(),
 		FromMe:    evt.Info.IsFromMe,
 		IsGroup:   evt.Info.IsGroup,
 		Timestamp: evt.Info.Timestamp,
@@ -158,6 +194,10 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		return
 	}
 	c.wamEnsureChatName(ctx, chat, evt.Info)
+	if live && chat.Server == types.HiddenUserServer {
+		// The phone number may be known by now (whatsmeow learns mappings as it goes).
+		defer c.wamMergeLIDs()
+	}
 	if live {
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageNew, Data: m})
 		c.wamPublishChat(ctx, chatStr)
@@ -250,6 +290,9 @@ func (c *WamClient) wamHandleHistorySync(evt *events.HistorySync) {
 		if n := conv.GetUnreadCount(); n > 0 {
 			_ = c.store.WamSetUnreadLatest(ctx, norm, int(n))
 		}
+	}
+	if c.wamMergeLIDs() {
+		count++ // make sure clients reload
 	}
 	if count > 0 {
 		c.log.Info("history sync stored", "messages", count, "type", evt.Data.GetSyncType().String())

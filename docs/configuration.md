@@ -74,3 +74,12 @@ See [moderation.md](moderation.md).
 | `workers` | `4` | Concurrent hook executions |
 | `timeout_ms` | `15000` | Per-hook deadline |
 | `queue_size` | `256` | Pending hook jobs. When the queue is full, jobs are dropped and audited as `hook.dropped`. |
+
+## `whatsapp`
+
+These fields control how the server appears on the shared phone under *Linked devices*. WhatsApp reads them only when the device is linked, so after changing them, an admin must unlink and relink in **Settings**.
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `device_name` | `org.name` | The device name shown on the phone, e.g. `"Samsung"`. Up to 50 characters. |
+| `platform` | `desktop` | The device type and icon. One of `desktop`, `chrome`, `firefox`, `safari`, `edge`, `ipad`, `android_tablet`. WhatsApp doesn't accept phone types for linked devices. |

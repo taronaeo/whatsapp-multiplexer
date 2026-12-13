@@ -36,6 +36,7 @@ Shown on the Settings page to every signed-in user. Linking and unlinking are ad
 | --- | --- | --- |
 | GET | `/api/wa/profile` | `{state, jid?, phone?, name?, about?, picture_id?}`. Fetched from WhatsApp and cached for 10 minutes. While disconnected, only the locally known fields are returned. |
 | GET | `/api/wa/profile/photo` | The profile photo, or 404 if there is none. The server downloads it so browsers never contact WhatsApp's CDN. |
+| GET | `/api/chats/{jid}/photo` | A chat's profile photo thumbnail (person or group), or 404. Fetched by the server, cached in the database for 24 hours and refreshed only when WhatsApp reports a new picture. At most 3 lookups run at once. |
 
 ## Contacts
 

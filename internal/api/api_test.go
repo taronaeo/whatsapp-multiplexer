@@ -48,7 +48,13 @@ func (f *wamFakeWA) WamStatus() wa.WamStatus {
 func (f *wamFakeWA) WamProfile(context.Context) (wa.WamProfile, error) {
 	return wa.WamProfile{State: "connected", JID: "6511112222@s.whatsapp.net", Phone: "6511112222", Name: "Acme Support", About: "Hi"}, nil
 }
-func (f *wamFakeWA) WamProfilePhoto(context.Context) ([]byte, error)      { return nil, wa.WamErrNoPhoto }
+func (f *wamFakeWA) WamProfilePhoto(context.Context) ([]byte, error) { return nil, wa.WamErrNoPhoto }
+func (f *wamFakeWA) WamChatPhoto(_ context.Context, jid string) ([]byte, error) {
+	if jid == "1@s.whatsapp.net" {
+		return []byte("\xff\xd8\xff\xe0jpeg"), nil
+	}
+	return nil, wa.WamErrNoPhoto
+}
 func (f *wamFakeWA) WamStartPairing(context.Context, core.WamActor) error { return nil }
 func (f *wamFakeWA) WamPairPhone(context.Context, core.WamActor, string) (string, error) {
 	return "ABCD-1234", nil
@@ -238,6 +244,15 @@ func TestWamAPIProfile(t *testing.T) {
 	}
 	if r := wamDo(h, "GET", "/api/wa/profile/photo", "user", "", false); r.Code != 404 {
 		t.Fatalf("missing photo = %d", r.Code)
+	}
+	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/photo", "", "", false); r.Code != 401 {
+		t.Fatalf("unauthenticated chat photo = %d", r.Code)
+	}
+	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/photo", "user", "", false); r.Code != 200 || r.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("chat photo = %d %s", r.Code, r.Header().Get("Content-Type"))
+	}
+	if r := wamDo(h, "GET", "/api/chats/2@s.whatsapp.net/photo", "user", "", false); r.Code != 404 {
+		t.Fatalf("chat without photo = %d", r.Code)
 	}
 	// Linking stays admin-only.
 	for _, p := range []string{"/api/admin/wa/pair", "/api/admin/wa/logout"} {

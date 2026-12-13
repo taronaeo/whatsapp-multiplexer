@@ -23,6 +23,9 @@ func TestWamParseConfigDefaultsAndEnv(t *testing.T) {
 	if cfg.Server.Listen != ":8080" || cfg.Hooks.Workers != 4 || cfg.Moderation.FailMode != "open" {
 		t.Errorf("defaults not applied: %+v", cfg)
 	}
+	if cfg.WhatsApp.DeviceName != "WhatsApp Multiplexer" || cfg.WhatsApp.Platform != "desktop" {
+		t.Errorf("whatsapp defaults: %+v", cfg.WhatsApp)
+	}
 	if cfg.OIDC.ProviderName != "Google" {
 		t.Errorf("provider name = %q", cfg.OIDC.ProviderName)
 	}
@@ -39,6 +42,7 @@ func TestWamParseConfigErrors(t *testing.T) {
 		"bad fail mode":  strings.Replace(wamValid, `"authz"`, `"moderation": {"fail_mode": "maybe"}, "authz"`, 1),
 		"domain with at": strings.Replace(wamValid, `["example.com"]`, `["@example.com"]`, 1),
 		"relative url":   strings.Replace(wamValid, `https://wa.example.com`, `/wa`, 1),
+		"bad platform":   strings.Replace(wamValid, `"authz"`, `"whatsapp": {"platform": "android_phone"}, "authz"`, 1),
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

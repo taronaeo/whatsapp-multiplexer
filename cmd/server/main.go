@@ -67,6 +67,7 @@ func wamRun(cfgPath string) error {
 	auditor := audit.WamNewAuditor(st.DB, log)
 	hub := api.WamNewHub(log)
 
+	wa.WamSetDeviceInfo(cfg.WhatsApp.DeviceName, cfg.WhatsApp.Platform)
 	waClient, err := wa.WamNew(ctx, st.DB, st, auditor, hub, log)
 	if err != nil {
 		return err

@@ -125,3 +125,54 @@ func TestWamContacts(t *testing.T) {
 		t.Fatalf("second delete = %v", err)
 	}
 }
+
+func TestWamMergeLIDs(t *testing.T) {
+	ctx := context.Background()
+	st, err := WamOpen(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.WamClose()
+	if got, err := st.WamMergeLIDs(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("no map table: %v %v", got, err)
+	}
+	st.DB.ExecContext(ctx, `CREATE TABLE whatsmeow_lid_map (lid TEXT PRIMARY KEY, pn TEXT UNIQUE NOT NULL)`)
+	st.DB.ExecContext(ctx, `INSERT INTO whatsmeow_lid_map VALUES ('111', '6580000001'), ('222', '6580000002')`)
+
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	put := func(chat, id, sender, text string, at time.Time, group bool) {
+		st.WamUpsertMessage(ctx, &core.WamMessage{ChatJID: chat, ID: id, SenderJID: sender, IsGroup: group, Timestamp: at, Kind: "text", Text: text})
+	}
+	pn, lid := "6580000001@s.whatsapp.net", "111@lid"
+	put(pn, "A", pn, "old", t0, false)
+	st.WamSetChatName(ctx, pn, "+6580000001", false, false)
+	put(lid, "B", lid, "newer", t0.Add(time.Minute), false)
+	put(lid, "A", lid, "dup", t0, false)                  // same message seen under both IDs
+	put("222@lid", "C", "222@lid", "only lid", t0, false) // no phone-number chat yet
+	put("9@g.us", "D", "111@lid", "in group", t0, true)   // group sender by LID
+
+	merged, err := st.WamMergeLIDs(ctx)
+	if err != nil || len(merged) != 2 {
+		t.Fatalf("merge: %v %v", merged, err)
+	}
+	chats, _ := st.WamListChats(ctx, 10)
+	if len(chats) != 3 {
+		t.Fatalf("want 3 chats, got %d", len(chats))
+	}
+	c, _ := st.WamGetChat(ctx, pn)
+	if c.LastMsgText != "newer" || c.Name != "+6580000001" {
+		t.Fatalf("merged chat: %+v", c)
+	}
+	if msgs, _ := st.WamListMessages(ctx, pn, time.Time{}, 10); len(msgs) != 2 {
+		t.Fatalf("want 2 messages, got %d", len(msgs))
+	}
+	if c2, err := st.WamGetChat(ctx, "6580000002@s.whatsapp.net"); err != nil || c2.Name != "+6580000002" {
+		t.Fatalf("moved chat: %+v %v", c2, err)
+	}
+	if m, _ := st.WamGetMessage(ctx, "9@g.us", "D"); m.SenderJID != pn {
+		t.Fatalf("group sender not mapped: %s", m.SenderJID)
+	}
+	if again, _ := st.WamMergeLIDs(ctx); len(again) != 0 {
+		t.Fatalf("second run should be a no-op: %v", again)
+	}
+}

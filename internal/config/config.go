@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,19 @@ type WamConfig struct {
 	Authz      WamAuthz      `json:"authz"`
 	Moderation WamModeration `json:"moderation"`
 	Hooks      WamHooks      `json:"hooks"`
+	WhatsApp   WamWhatsApp   `json:"whatsapp"`
 }
+
+// WamWhatsApp controls how the linked device appears in the phone's
+// "Linked devices" list. It is sent only when linking, so changes need an
+// unlink and relink.
+type WamWhatsApp struct {
+	DeviceName string `json:"device_name"` // e.g. "Samsung"; defaults to org.name
+	Platform   string `json:"platform"`    // see WamDevicePlatforms; defaults to "desktop"
+}
+
+// WamDevicePlatforms are the device types WhatsApp accepts for a linked device.
+var WamDevicePlatforms = []string{"desktop", "chrome", "firefox", "safari", "edge", "ipad", "android_tablet"}
 
 type WamOrg struct {
 	Name    string `json:"name"`
@@ -157,6 +170,12 @@ func (c *WamConfig) wamApplyDefaults() {
 	if c.Hooks.QueueSize <= 0 {
 		c.Hooks.QueueSize = 256
 	}
+	if c.WhatsApp.DeviceName == "" {
+		c.WhatsApp.DeviceName = c.Org.Name
+	}
+	if c.WhatsApp.Platform == "" {
+		c.WhatsApp.Platform = "desktop"
+	}
 }
 
 // wamApplyEnv lets secrets and deployment-specific values come from the environment.
@@ -222,6 +241,12 @@ func (c *WamConfig) WamValidate() error {
 		if m.Model == "" {
 			errs = append(errs, errors.New("moderation.model is required when moderation.endpoint is set"))
 		}
+	}
+	if !slices.Contains(WamDevicePlatforms, c.WhatsApp.Platform) {
+		errs = append(errs, fmt.Errorf("whatsapp.platform must be one of %s", strings.Join(WamDevicePlatforms, ", ")))
+	}
+	if len(c.WhatsApp.DeviceName) > 50 {
+		errs = append(errs, errors.New("whatsapp.device_name must be at most 50 characters"))
 	}
 	return errors.Join(errs...)
 }
