@@ -1,0 +1,25 @@
+[Unit]
+Description=WhatsApp Multiplexer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=wam
+Group=wam
+WorkingDirectory=/opt/whatsapp-multiplexer
+ExecStart=/opt/whatsapp-multiplexer/whatsapp-multiplexer -config /opt/whatsapp-multiplexer/config.json
+EnvironmentFile=/etc/whatsapp-multiplexer.env
+Environment=GOMEMLIMIT=300MiB
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/whatsapp-multiplexer/data
+MemoryMax=450M
+
+[Install]
+WantedBy=multi-user.target

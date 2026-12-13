@@ -1,0 +1,57 @@
+// Thin fetch wrapper. Every state-changing request carries the CSRF header the server requires.
+
+export class WamApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// body is sent as JSON; rawBody (a string) is sent as-is with contentType.
+export async function wamApi(path, { method = 'GET', body, rawBody, contentType } = {}) {
+  const headers = { 'X-Requested-With': 'wam' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (rawBody !== undefined) headers['Content-Type'] = contentType || 'text/plain';
+  const res = await fetch(path, {
+    method,
+    headers,
+    credentials: 'same-origin',
+    body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new WamApiError(res.status, data.error || res.statusText);
+  return data;
+}
+
+const enc = encodeURIComponent;
+
+export const wamFetchPublicConfig = () => wamApi('/api/config/public');
+export const wamFetchMe = () => wamApi('/api/me');
+export const wamLogout = () => wamApi('/auth/logout', { method: 'POST' });
+export const wamFetchChats = () => wamApi('/api/chats');
+export const wamFetchMessages = (jid, before) =>
+  wamApi(`/api/chats/${enc(jid)}/messages?limit=50${before ? `&before=${before}` : ''}`);
+export const wamSendText = (jid, text, quotedId) =>
+  wamApi(`/api/chats/${enc(jid)}/messages`, { method: 'POST', body: { text, quoted_id: quotedId || '' } });
+export const wamEditMessage = (jid, id, text) =>
+  wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'PATCH', body: { text } });
+export const wamDeleteMessage = (jid, id) =>
+  wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'DELETE' });
+export const wamMarkRead = (jid) => wamApi(`/api/chats/${enc(jid)}/read`, { method: 'POST' });
+export const wamFetchAttribution = (jid, id) =>
+  wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/attribution`);
+
+export const wamFetchWAStatus = () => wamApi('/api/wa/status');
+export const wamFetchWAProfile = () => wamApi('/api/wa/profile');
+export const wamStartPairing = () => wamApi('/api/admin/wa/pair', { method: 'POST' });
+export const wamPairPhone = (phone) => wamApi('/api/admin/wa/pair-phone', { method: 'POST', body: { phone } });
+export const wamUnlinkWA = () => wamApi('/api/admin/wa/logout', { method: 'POST' });
+export const wamFetchAudit = (params) => wamApi('/api/admin/audit?' + new URLSearchParams(params));
+export const wamVerifyAudit = () => wamApi('/api/admin/audit/verify');
+
+export const wamFetchContacts = () => wamApi('/api/contacts');
+export const wamSaveContact = (contact) => wamApi('/api/contacts', { method: 'POST', body: contact });
+export const wamDeleteContact = (jid) => wamApi(`/api/contacts/${enc(jid)}`, { method: 'DELETE' });
+export const wamImportContacts = (csv, { dryRun = false } = {}) =>
+  wamApi(`/api/contacts/import${dryRun ? '?dry_run=1' : ''}`, { method: 'POST', rawBody: csv, contentType: 'text/csv' });

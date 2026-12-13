@@ -1,0 +1,591 @@
+// Package api serves the REST API, the WebSocket event stream and the embedded SPA.
+package api
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/taronaeo/whatsapp-multiplexer/internal/audit"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/auth"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/config"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/contacts"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/store"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/wa"
+)
+
+// WamMessenger is the WhatsApp side the API needs (implemented by *wa.WamClient).
+type WamMessenger interface {
+	WamSendText(ctx context.Context, actor core.WamActor, chat, text, quotedID string) (*core.WamMessage, error)
+	WamEditText(ctx context.Context, actor core.WamActor, chat, id, text string) error
+	WamRevoke(ctx context.Context, actor core.WamActor, chat, id string) error
+	WamReact(ctx context.Context, actor core.WamActor, chat, id, emoji string) error
+	WamMarkRead(ctx context.Context, actor core.WamActor, chat string) error
+	WamStatus() wa.WamStatus
+	WamProfile(ctx context.Context) (wa.WamProfile, error)
+	WamProfilePhoto(ctx context.Context) ([]byte, error)
+	WamStartPairing(ctx context.Context, actor core.WamActor) error
+	WamPairPhone(ctx context.Context, actor core.WamActor, phone string) (string, error)
+	WamLogout(ctx context.Context, actor core.WamActor) error
+}
+
+// WamUserResolver resolves the signed-in user (implemented by *auth.WamAuth).
+type WamUserResolver interface {
+	WamUserFromRequest(r *http.Request) (*auth.WamUser, error)
+	WamHandleLogin(w http.ResponseWriter, r *http.Request)
+	WamHandleCallback(w http.ResponseWriter, r *http.Request)
+	WamHandleLogout(w http.ResponseWriter, r *http.Request)
+}
+
+type WamServer struct {
+	cfg     *config.WamConfig
+	store   *store.WamStore
+	auditor *audit.WamAuditor
+	auth    WamUserResolver
+	wa      WamMessenger
+	hub     *WamHub
+	static  fs.FS
+	log     *slog.Logger
+}
+
+func WamNewServer(cfg *config.WamConfig, st *store.WamStore, auditor *audit.WamAuditor, a WamUserResolver, m WamMessenger, hub *WamHub, static fs.FS, log *slog.Logger) *WamServer {
+	return &WamServer{cfg: cfg, store: st, auditor: auditor, auth: a, wa: m, hub: hub, static: static, log: log}
+}
+
+// WamHandler builds the full HTTP handler.
+func (s *WamServer) WamHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /auth/login", s.auth.WamHandleLogin)
+	mux.HandleFunc("GET /auth/callback", s.auth.WamHandleCallback)
+	mux.Handle("POST /auth/logout", s.wamCSRF(http.HandlerFunc(s.auth.WamHandleLogout)))
+
+	mux.HandleFunc("GET /api/config/public", s.wamPublicConfig)
+	mux.Handle("GET /api/me", s.wamUser(s.wamMe))
+	mux.Handle("GET /api/chats", s.wamUser(s.wamListChats))
+	mux.Handle("GET /api/chats/{jid}/messages", s.wamUser(s.wamListMessages))
+	mux.Handle("POST /api/chats/{jid}/messages", s.wamUser(s.wamSend))
+	mux.Handle("POST /api/chats/{jid}/read", s.wamUser(s.wamRead))
+	mux.Handle("PATCH /api/chats/{jid}/messages/{id}", s.wamUser(s.wamEdit))
+	mux.Handle("DELETE /api/chats/{jid}/messages/{id}", s.wamUser(s.wamRevoke))
+	mux.Handle("POST /api/chats/{jid}/messages/{id}/react", s.wamUser(s.wamReact))
+	mux.Handle("GET /api/chats/{jid}/messages/{id}/attribution", s.wamUser(s.wamAttribution))
+	mux.Handle("GET /api/wa/status", s.wamUser(s.wamWAStatus))
+	mux.Handle("GET /api/wa/profile", s.wamUser(s.wamWAProfile))
+	mux.Handle("GET /api/wa/profile/photo", s.wamUser(s.wamWAProfilePhoto))
+
+	mux.Handle("GET /api/contacts", s.wamUser(s.wamListContacts))
+	mux.Handle("POST /api/contacts", s.wamAdmin(s.wamSaveContact))
+	mux.Handle("POST /api/contacts/import", s.wamAdmin(s.wamImportContacts))
+	mux.Handle("DELETE /api/contacts/{jid}", s.wamAdmin(s.wamDeleteContact))
+
+	mux.Handle("POST /api/admin/wa/pair", s.wamAdmin(s.wamPair))
+	mux.Handle("POST /api/admin/wa/pair-phone", s.wamAdmin(s.wamPairPhone))
+	mux.Handle("POST /api/admin/wa/logout", s.wamAdmin(s.wamWALogout))
+	mux.Handle("GET /api/admin/audit", s.wamAdmin(s.wamAuditList))
+	mux.Handle("GET /api/admin/audit.csv", s.wamAdmin(s.wamAuditCSV))
+	mux.Handle("GET /api/admin/audit/verify", s.wamAdmin(s.wamAuditVerify))
+
+	mux.HandleFunc("GET /ws", s.wamWebSocket)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.Handle("GET /", s.wamSPA())
+
+	return s.wamSecurityHeaders(mux)
+}
+
+// ---- middleware ----
+
+func (s *WamServer) wamSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if s.cfg.WamSecureCookies() {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// wamCSRF requires a custom header on state-changing requests. Browsers cannot
+// send custom headers cross-site without a CORS preflight, which we never allow.
+func (s *WamServer) wamCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "wam" {
+			wamError(w, http.StatusForbidden, "missing CSRF header")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type wamHandlerFunc func(w http.ResponseWriter, r *http.Request, u *auth.WamUser)
+
+func (s *WamServer) wamUser(fn wamHandlerFunc) http.Handler {
+	return s.wamCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, err := s.auth.WamUserFromRequest(r)
+		if err != nil {
+			wamError(w, http.StatusUnauthorized, "not signed in")
+			return
+		}
+		fn(w, r.WithContext(auth.WamWithUser(r.Context(), u)), u)
+	}))
+}
+
+func (s *WamServer) wamAdmin(fn wamHandlerFunc) http.Handler {
+	return s.wamUser(func(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+		if !u.IsAdmin {
+			_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "auth.admin_denied", r.URL.Path, nil)
+			wamError(w, http.StatusForbidden, "admin only")
+			return
+		}
+		fn(w, r, u)
+	})
+}
+
+// ---- helpers ----
+
+func wamJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func wamError(w http.ResponseWriter, status int, msg string) {
+	wamJSON(w, status, map[string]string{"error": msg})
+}
+
+func wamDecode(r *http.Request, v any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
+}
+
+// wamActionError maps action errors to HTTP status codes.
+func (s *WamServer) wamActionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.WamErrNotFound):
+		wamError(w, http.StatusNotFound, "message not found")
+	case errors.Is(err, wa.WamErrNotConnected):
+		wamError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, wa.WamErrNotGroupAdmin), errors.Is(err, wa.WamErrCannotRevoke), errors.Is(err, wa.WamErrNotOwn):
+		wamError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, wa.WamErrEditWindow), errors.Is(err, wa.WamErrAlreadyPaired), errors.Is(err, wa.WamErrNotPairing):
+		wamError(w, http.StatusConflict, err.Error())
+	default:
+		s.log.Warn("action failed", "err", err)
+		wamError(w, http.StatusBadRequest, err.Error())
+	}
+}
+
+// wamPublicMessage hides the content of deleted messages from the UI.
+func wamPublicMessage(m *core.WamMessage) *core.WamMessage {
+	if m.RevokedAt != nil {
+		c := *m
+		c.Text, c.QuotedText = "", ""
+		return &c
+	}
+	return m
+}
+
+func wamChatParam(r *http.Request) string {
+	jid, _ := url.PathUnescape(r.PathValue("jid"))
+	return jid
+}
+
+// ---- handlers ----
+
+func (s *WamServer) wamPublicConfig(w http.ResponseWriter, _ *http.Request) {
+	wamJSON(w, http.StatusOK, map[string]string{
+		"org_name": s.cfg.Org.Name, "logo_url": s.cfg.Org.LogoURL, "provider_name": s.cfg.OIDC.ProviderName,
+	})
+}
+
+func (s *WamServer) wamMe(w http.ResponseWriter, _ *http.Request, u *auth.WamUser) {
+	wamJSON(w, http.StatusOK, u)
+}
+
+func (s *WamServer) wamListChats(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	chats, err := s.store.WamListChats(r.Context(), 500)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "list chats failed")
+		return
+	}
+	if chats == nil {
+		chats = []*core.WamChat{}
+	}
+	wamJSON(w, http.StatusOK, chats)
+}
+
+func (s *WamServer) wamListMessages(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	var before time.Time
+	if b := r.URL.Query().Get("before"); b != "" {
+		ms, err := strconv.ParseInt(b, 10, 64)
+		if err != nil {
+			wamError(w, http.StatusBadRequest, "before must be a unix millisecond timestamp")
+			return
+		}
+		before = time.UnixMilli(ms)
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	msgs, err := s.store.WamListMessages(r.Context(), wamChatParam(r), before, limit)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "list messages failed")
+		return
+	}
+	out := make([]*core.WamMessage, 0, len(msgs))
+	for _, m := range msgs {
+		out = append(out, wamPublicMessage(m))
+	}
+	wamJSON(w, http.StatusOK, out)
+}
+
+func (s *WamServer) wamSend(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Text     string `json:"text"`
+		QuotedID string `json:"quoted_id"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	m, err := s.wa.WamSendText(r.Context(), u.WamActor(), wamChatParam(r), body.Text, body.QuotedID)
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, m)
+}
+
+func (s *WamServer) wamEdit(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.wa.WamEditText(r.Context(), u.WamActor(), wamChatParam(r), r.PathValue("id"), body.Text); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamRevoke(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	if err := s.wa.WamRevoke(r.Context(), u.WamActor(), wamChatParam(r), r.PathValue("id")); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamReact(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Emoji string `json:"emoji"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := s.wa.WamReact(r.Context(), u.WamActor(), wamChatParam(r), r.PathValue("id"), body.Emoji); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamRead(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	if err := s.wa.WamMarkRead(r.Context(), u.WamActor(), wamChatParam(r)); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamAttribution(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	rows, err := s.store.WamListOutgoing(r.Context(), wamChatParam(r), r.PathValue("id"))
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	if rows == nil {
+		rows = []store.WamOutgoingAction{}
+	}
+	wamJSON(w, http.StatusOK, rows)
+}
+
+func (s *WamServer) wamWAStatus(w http.ResponseWriter, _ *http.Request, u *auth.WamUser) {
+	st := s.wa.WamStatus()
+	if !u.IsAdmin {
+		st.QR = ""
+	}
+	wamJSON(w, http.StatusOK, st)
+}
+
+// wamWAProfile returns the linked account's profile for the Settings page.
+// If WhatsApp cannot be queried, the locally known fields are still returned.
+func (s *WamServer) wamWAProfile(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	p, err := s.wa.WamProfile(r.Context())
+	if err != nil {
+		s.log.Warn("profile lookup failed", "err", err)
+	}
+	wamJSON(w, http.StatusOK, p)
+}
+
+func (s *WamServer) wamWAProfilePhoto(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	photo, err := s.wa.WamProfilePhoto(r.Context())
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(photo))
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	w.Write(photo)
+}
+
+func (s *WamServer) wamPair(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	if err := s.wa.WamStartPairing(r.Context(), u.WamActor()); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *WamServer) wamPairPhone(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Phone string `json:"phone"`
+	}
+	if err := wamDecode(r, &body); err != nil || body.Phone == "" {
+		wamError(w, http.StatusBadRequest, "phone is required (international format, digits only)")
+		return
+	}
+	code, err := s.wa.WamPairPhone(r.Context(), u.WamActor(), strings.TrimPrefix(body.Phone, "+"))
+	if err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	wamJSON(w, http.StatusOK, map[string]string{"code": code})
+}
+
+func (s *WamServer) wamWALogout(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	if err := s.wa.WamLogout(r.Context(), u.WamActor()); err != nil {
+		s.wamActionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- contacts ----
+
+func (s *WamServer) wamListContacts(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	list, err := s.store.WamListContacts(r.Context())
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "list contacts failed")
+		return
+	}
+	if list == nil {
+		list = []*core.WamContact{}
+	}
+	wamJSON(w, http.StatusOK, list)
+}
+
+// wamSaveContact creates or updates one contact (keyed by phone).
+func (s *WamServer) wamSaveContact(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Phone string `json:"phone"`
+		Name  string `json:"name"`
+		Notes string `json:"notes"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	c, err := contacts.WamNew(body.Phone, body.Name, body.Notes)
+	if err != nil {
+		wamError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.store.WamUpsertContacts(r.Context(), []core.WamContact{c}, u.WamActor().WamString(), false)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "save contact failed")
+		return
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "contacts.saved", c.JID, map[string]any{"name": c.Name, "created": res.Created == 1})
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtContactsUpdated})
+	wamJSON(w, http.StatusOK, c)
+}
+
+// wamImportContacts upserts contacts from a CSV request body. With
+// ?dry_run=1 nothing is written and the response is a preview.
+func (s *WamServer) wamImportContacts(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	dryRun := r.URL.Query().Get("dry_run") == "1"
+	list, skipped, err := contacts.WamParseCSV(http.MaxBytesReader(w, r.Body, 5<<20))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			wamError(w, http.StatusRequestEntityTooLarge, "file is larger than 5 MB")
+			return
+		}
+		wamError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if skipped == nil {
+		skipped = []contacts.WamRowError{}
+	}
+	res, err := s.store.WamUpsertContacts(r.Context(), list, u.WamActor().WamString(), dryRun)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "import failed")
+		return
+	}
+	out := map[string]any{"created": res.Created, "updated": res.Updated, "skipped": skipped, "dry_run": dryRun}
+	if dryRun {
+		preview := list
+		if len(preview) > 5 {
+			preview = preview[:5]
+		}
+		out["preview"] = preview
+	} else {
+		_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "contacts.imported", "", map[string]any{
+			"created": res.Created, "updated": res.Updated, "skipped": len(skipped),
+		})
+		s.hub.WamPublish(core.WamEvent{Type: core.WamEvtContactsUpdated})
+	}
+	wamJSON(w, http.StatusOK, out)
+}
+
+func (s *WamServer) wamDeleteContact(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	jid := wamChatParam(r)
+	if err := s.store.WamDeleteContact(r.Context(), jid); err != nil {
+		if errors.Is(err, store.WamErrNotFound) {
+			wamError(w, http.StatusNotFound, "contact not found")
+			return
+		}
+		wamError(w, http.StatusInternalServerError, "delete contact failed")
+		return
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "contacts.deleted", jid, nil)
+	s.hub.WamPublish(core.WamEvent{Type: core.WamEvtContactsUpdated})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *WamServer) wamAuditFilter(r *http.Request) audit.WamFilter {
+	q := r.URL.Query()
+	before, _ := strconv.ParseInt(q.Get("before_id"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	return audit.WamFilter{Actor: q.Get("actor"), Action: q.Get("action"), BeforeID: before, Limit: limit}
+}
+
+func (s *WamServer) wamAuditList(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	entries, err := s.auditor.WamList(r.Context(), s.wamAuditFilter(r))
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "audit query failed")
+		return
+	}
+	if entries == nil {
+		entries = []audit.WamEntry{}
+	}
+	wamJSON(w, http.StatusOK, entries)
+}
+
+func (s *WamServer) wamAuditCSV(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	f := s.wamAuditFilter(r)
+	f.Limit = 1000
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", `attachment; filename="audit.csv"`)
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"id", "ts", "actor", "action", "target", "details", "hash"})
+	for {
+		entries, err := s.auditor.WamList(r.Context(), f)
+		if err != nil || len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			_ = cw.Write([]string{strconv.FormatInt(e.ID, 10), e.TS.Format(time.RFC3339Nano), wamCSVSafe(e.Actor), e.Action, wamCSVSafe(e.Target), wamCSVSafe(string(e.Details)), e.Hash})
+		}
+		f.BeforeID = entries[len(entries)-1].ID
+	}
+	cw.Flush()
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "audit.exported", "", nil)
+}
+
+// wamCSVSafe prevents spreadsheet formula injection.
+func wamCSVSafe(v string) string {
+	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+		return "'" + v
+	}
+	return v
+}
+
+func (s *WamServer) wamAuditVerify(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	res, err := s.auditor.WamVerify(r.Context())
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "verify failed")
+		return
+	}
+	wamJSON(w, http.StatusOK, res)
+}
+
+func (s *WamServer) wamWebSocket(w http.ResponseWriter, r *http.Request) {
+	u, err := s.auth.WamUserFromRequest(r)
+	if err != nil {
+		wamError(w, http.StatusUnauthorized, "not signed in")
+		return
+	}
+	pub, _ := url.Parse(s.cfg.Server.PublicURL)
+	origins := []string{pub.Host}
+	if pub.Hostname() == "localhost" || pub.Hostname() == "127.0.0.1" {
+		origins = append(origins, "localhost:*", "127.0.0.1:*") // Vite dev server
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: origins})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	st := s.wa.WamStatus()
+	if !u.IsAdmin {
+		st.QR = ""
+	}
+	hello, _ := json.Marshal(core.WamEvent{Type: core.WamEvtWAStatus, Data: st})
+	s.hub.wamServe(r.Context(), conn, u.IsAdmin, hello)
+}
+
+// wamSPA serves the embedded frontend, falling back to index.html for client routes.
+func (s *WamServer) wamSPA() http.Handler {
+	files := http.FileServerFS(s.static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
+		}
+		if _, err := fs.Stat(s.static, p); err != nil {
+			if strings.HasPrefix(p, "api/") || strings.Contains(p, ".") {
+				http.NotFound(w, r)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/"
+			p = "index.html"
+			r = r2
+		}
+		if p == "index.html" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else if strings.HasPrefix(p, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		files.ServeHTTP(w, r)
+	})
+}
