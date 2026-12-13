@@ -109,17 +109,21 @@ func (c *WamClient) wamMergeLIDs() bool {
 }
 
 // wamDisplayName finds the best display name for a user JID.
-func (c *WamClient) wamDisplayName(ctx context.Context, jid types.JID, pushName string) string {
-	if info, err := c.wamClient().Store.Contacts.GetContact(ctx, jid.ToNonAD()); err == nil && info.Found {
-		for _, n := range []string{info.FullName, info.FirstName, info.PushName, info.BusinessName} {
-			if n != "" {
-				return n
+func (c *WamClient) wamDisplayName(ctx context.Context, jid, alt types.JID, pushName string) string {
+	pn := c.wamNormalizeUser(ctx, jid, alt)
+	for _, who := range []types.JID{pn, jid.ToNonAD()} {
+		if info, err := c.wamClient().Store.Contacts.GetContact(ctx, who); err == nil && info.Found {
+			for _, n := range []string{info.FullName, info.FirstName, info.PushName, info.BusinessName} {
+				if n != "" {
+					return n
+				}
 			}
 		}
 	}
 	if pushName != "" {
 		return pushName
 	}
+	jid = pn
 	if jid.Server == types.DefaultUserServer {
 		return "+" + jid.User
 	}
@@ -174,12 +178,13 @@ func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, l
 		Kind:      kind,
 		Text:      text,
 		Read:      !live,
+		Media:     wamMediaOf(evt.Message),
 	}
 	if m.FromMe {
 		m.SenderName = "You"
 		m.Status = "sent"
 	} else {
-		m.SenderName = c.wamDisplayName(ctx, evt.Info.Sender, evt.Info.PushName)
+		m.SenderName = c.wamDisplayName(ctx, evt.Info.Sender, evt.Info.SenderAlt, evt.Info.PushName)
 	}
 	if ci != nil && ci.GetStanzaID() != "" {
 		m.QuotedID = ci.GetStanzaID()
@@ -234,7 +239,7 @@ func (c *WamClient) wamEnsureChatName(ctx context.Context, chat types.JID, info 
 	if !info.IsFromMe {
 		push = info.PushName
 	}
-	_ = c.store.WamSetChatName(ctx, chat.String(), c.wamDisplayName(ctx, chat, push), false, true)
+	_ = c.store.WamSetChatName(ctx, chat.String(), c.wamDisplayName(ctx, chat, types.EmptyJID, push), false, true)
 }
 
 func (c *WamClient) wamPublishChat(ctx context.Context, jid string) {
@@ -250,13 +255,13 @@ func (c *WamClient) wamHandleReceipt(ctx context.Context, evt *events.Receipt) {
 		// Read on the phone or another linked device.
 		_ = c.store.WamMarkReadIDs(ctx, chat, evt.MessageIDs)
 		c.wamPublishChat(ctx, chat)
-	case types.ReceiptTypeDelivered, types.ReceiptTypeRead, types.ReceiptTypePlayed:
+	case types.ReceiptTypeDelivered, types.ReceiptTypeInactive, types.ReceiptTypeRead, types.ReceiptTypePlayed:
 		if evt.IsFromMe {
 			return
 		}
-		status := "delivered"
-		if evt.Type != types.ReceiptTypeDelivered {
-			status = "read"
+		status := "read"
+		if evt.Type == types.ReceiptTypeDelivered || evt.Type == types.ReceiptTypeInactive {
+			status = "delivered"
 		}
 		if err := c.store.WamSetStatus(ctx, chat, evt.MessageIDs, status); err != nil {
 			c.log.Error("set status", "err", err)
@@ -282,6 +287,12 @@ func (c *WamClient) wamHandleHistorySync(evt *events.HistorySync) {
 			}
 			c.wamHandleMessage(ctx, msgEvt, false)
 			count++
+			if msgEvt.Info.IsFromMe {
+				if st := wamHistoryStatus(hm.GetMessage().GetStatus()); st != "" {
+					norm := c.wamNormalizeChat(ctx, msgEvt.Info.MessageSource).String()
+					_ = c.store.WamSetStatus(ctx, norm, []string{msgEvt.Info.ID}, st)
+				}
+			}
 		}
 		norm := c.wamNormalizeChat(ctx, types.MessageSource{Chat: chatJID, IsGroup: chatJID.Server == types.GroupServer}).String()
 		if name := conv.GetName(); name != "" {

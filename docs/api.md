@@ -37,6 +37,7 @@ Shown on the Settings page to every signed-in user. Linking and unlinking are ad
 | GET | `/api/wa/profile` | `{state, jid?, phone?, name?, about?, picture_id?}`. Fetched from WhatsApp and cached for 10 minutes. While disconnected, only the locally known fields are returned. |
 | GET | `/api/wa/profile/photo` | The profile photo, or 404 if there is none. The server downloads it so browsers never contact WhatsApp's CDN. |
 | GET | `/api/chats/{jid}/photo` | A chat's profile photo thumbnail (person or group), or 404. Fetched by the server, cached in the database for 24 hours and refreshed only when WhatsApp reports a new picture. At most 3 lookups run at once. |
+| GET | `/api/chats/{jid}/messages/{id}/media` | A message's sticker or photo. The server downloads and decrypts it from WhatsApp, and caches files up to 5 MB in `wam_media`. Status codes: 404 when there's nothing to show (including animated Lottie stickers), 410 when WhatsApp no longer has the file, 503 while disconnected. |
 
 ## Contacts
 

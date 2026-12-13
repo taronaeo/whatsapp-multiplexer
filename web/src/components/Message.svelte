@@ -37,6 +37,17 @@
   };
   const kind = $derived(kinds[m.kind]);
 
+  // Stickers and photos are fetched through our server (never from WhatsApp's CDN directly).
+  const mediaUrl = $derived(
+    m.has_media && !deleted && (m.kind === 'sticker' || m.kind === 'image')
+      ? `/api/chats/${encodeURIComponent(m.chat_jid)}/messages/${encodeURIComponent(m.id)}/media`
+      : ''
+  );
+  let mediaFailed = $state(false);
+  const showMedia = $derived(!!mediaUrl && !mediaFailed);
+  // Like WhatsApp, a sticker floats without a bubble.
+  const bare = $derived(showMedia && m.kind === 'sticker' && !m.quoted_id);
+
   async function wamInfo() {
     try {
       const rows = await wamFetchAttribution(m.chat_jid, m.id);
@@ -51,8 +62,10 @@
 <div class={cn('flex', m.from_me ? 'justify-end' : 'justify-start', showSender && 'mt-2')}>
   <div
     class={cn(
-      'group relative max-w-[85%] min-w-24 rounded-2xl px-3 pt-1.5 pb-2 [@media(hover:none)]:pr-9 text-[15px] leading-snug break-words shadow-xs md:max-w-[65%]',
-      m.from_me ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md bg-bubble-in'
+      'group relative max-w-[85%] min-w-24 rounded-2xl text-[15px] leading-snug break-words md:max-w-[65%]',
+      bare ? 'pb-1' : 'px-3 pt-1.5 pb-2 shadow-xs [@media(hover:none)]:pr-9',
+      bare ? '' : m.from_me ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md bg-bubble-in',
+      showMedia && m.kind === 'image' && 'w-72 max-w-[85%]'
     )}
   >
     {#if showSender}
@@ -69,14 +82,40 @@
         <Ban class="size-4" /> This message was deleted{m.revoked_by ? ` by ${m.revoked_by}` : ''}
       </span>
     {:else}
-      {#if kind}
+      {#if showMedia && m.kind === 'sticker'}
+        <img
+          src={mediaUrl}
+          alt="Sticker"
+          loading="lazy"
+          decoding="async"
+          class="size-36 object-contain"
+          onerror={() => (mediaFailed = true)}
+        />
+      {:else if showMedia}
+        <a href={mediaUrl} target="_blank" rel="noopener" class="-mx-1.5 mt-0.5 mb-1 block overflow-hidden rounded-xl bg-foreground/5">
+          <img
+            src={mediaUrl}
+            alt={m.text || 'Photo'}
+            loading="lazy"
+            decoding="async"
+            class="max-h-80 min-h-32 w-full object-cover"
+            onerror={() => (mediaFailed = true)}
+          />
+        </a>
+      {:else if kind}
         {@const Icon = kind[0]}
         <span class="mr-1 inline-flex items-center gap-1 align-[-2px] text-muted-foreground"><Icon class="size-4" />{m.text ? '' : kind[1]}</span>
       {/if}
       <span class="whitespace-pre-wrap">{m.text}</span>
     {/if}
 
-    <span class="float-right mt-2 -mb-1 ml-3 inline-flex items-center gap-1 text-[11px] leading-none text-muted-foreground">
+    <span
+      class={cn(
+        'inline-flex items-center gap-1 text-[11px] leading-none',
+        bare ? 'mt-1 rounded-full bg-background/80 px-2 py-1 text-muted-foreground' : 'float-right mt-2 -mb-1 ml-3 text-muted-foreground',
+        bare && (m.from_me ? 'float-right' : 'float-left')
+      )}
+    >
       {#if m.edited_at && !deleted}<span>Edited</span>{/if}
       <span>{wamTime(m.timestamp)}</span>
       {#if m.from_me && !deleted}
@@ -107,7 +146,7 @@
               aria-label="Message options"
               class={cn(
                 'absolute top-1 right-1 grid size-7 place-items-center rounded-full text-muted-foreground transition-opacity',
-                m.from_me ? 'bg-bubble-out' : 'bg-bubble-in',
+                bare ? 'bg-background/80' : m.from_me ? 'bg-bubble-out' : 'bg-bubble-in',
                 '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 data-[state=open]:opacity-100'
               )}
             >

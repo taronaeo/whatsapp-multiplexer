@@ -37,6 +37,7 @@ type WamMessenger interface {
 	WamProfile(ctx context.Context) (wa.WamProfile, error)
 	WamProfilePhoto(ctx context.Context) ([]byte, error)
 	WamChatPhoto(ctx context.Context, chat string) ([]byte, error)
+	WamMedia(ctx context.Context, chat, id string) ([]byte, string, error)
 	WamStartPairing(ctx context.Context, actor core.WamActor) error
 	WamPairPhone(ctx context.Context, actor core.WamActor, phone string) (string, error)
 	WamLogout(ctx context.Context, actor core.WamActor) error
@@ -87,6 +88,7 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("GET /api/wa/profile", s.wamUser(s.wamWAProfile))
 	mux.Handle("GET /api/wa/profile/photo", s.wamUser(s.wamWAProfilePhoto))
 	mux.Handle("GET /api/chats/{jid}/photo", s.wamUser(s.wamChatPhoto))
+	mux.Handle("GET /api/chats/{jid}/messages/{id}/media", s.wamUser(s.wamMessageMedia))
 
 	mux.Handle("GET /api/contacts", s.wamUser(s.wamListContacts))
 	mux.Handle("POST /api/contacts", s.wamAdmin(s.wamSaveContact))
@@ -371,6 +373,34 @@ func (s *WamServer) wamChatPhoto(w http.ResponseWriter, r *http.Request, _ *auth
 	w.Header().Set("Content-Type", http.DetectContentType(photo))
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Write(photo)
+}
+
+// wamMessageMedia serves a message's sticker or photo. 404 means there is none
+// to show, 410 that WhatsApp no longer has the file, 503 that it can't be
+// fetched right now.
+func (s *WamServer) wamMessageMedia(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	jid, _ := url.PathUnescape(r.PathValue("jid"))
+	data, mime, err := s.wa.WamMedia(r.Context(), jid, r.PathValue("id"))
+	switch {
+	case errors.Is(err, wa.WamErrNoMedia):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, wa.WamErrMediaGone):
+		http.Error(w, "media expired", http.StatusGone)
+		return
+	case err != nil:
+		s.log.Warn("media download failed", "err", err)
+		http.Error(w, "media unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !strings.HasPrefix(mime, "image/") { // only inline images are served from here
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	w.Write(data)
 }
 
 func (s *WamServer) wamPair(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {

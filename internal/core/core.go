@@ -48,6 +48,8 @@ type WamMessage struct {
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy  string     `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
 	SentBy     string     `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
+	HasMedia   bool       `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
+	Media      []byte     `json:"-"`                    // serialized WhatsApp media message (download keys)
 }
 
 // WamChat is a conversation in the chat list.
