@@ -39,6 +39,9 @@ export const wamEditMessage = (jid, id, text) =>
 export const wamDeleteMessage = (jid, id) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'DELETE' });
 export const wamSetModeration = (jid, enabled) => wamApi(`/api/chats/${enc(jid)}/moderation`, { method: 'PUT', body: { enabled } });
+export const wamFetchAccess = () => wamApi('/api/admin/access');
+export const wamGrantAccess = (email) => wamApi('/api/admin/access', { method: 'POST', body: { email } });
+export const wamRevokeAccess = (email) => wamApi(`/api/admin/access/${enc(email)}`, { method: 'DELETE' });
 export const wamMarkRead = (jid) => wamApi(`/api/chats/${enc(jid)}/read`, { method: 'POST' });
 export const wamFetchAttribution = (jid, id) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/attribution`);

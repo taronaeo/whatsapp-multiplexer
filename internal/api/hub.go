@@ -20,8 +20,10 @@ type WamHub struct {
 }
 
 type wamWSClient struct {
+	email   string
 	isAdmin bool
 	send    chan []byte
+	kick    chan struct{}
 }
 
 func WamNewHub(log *slog.Logger) *WamHub {
@@ -49,6 +51,18 @@ func (h *WamHub) WamPublish(evt core.WamEvent) {
 	}
 }
 
+// wamDisconnect closes every live socket signed in as email (access revoked).
+func (h *WamHub) wamDisconnect(email string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.email == email {
+			close(c.kick)
+			delete(h.clients, c)
+		}
+	}
+}
+
 func (h *WamHub) wamAdd(c *wamWSClient) {
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
@@ -62,8 +76,8 @@ func (h *WamHub) wamRemove(c *wamWSClient) {
 }
 
 // wamServe pumps events to one socket until it closes.
-func (h *WamHub) wamServe(ctx context.Context, conn *websocket.Conn, isAdmin bool, hello []byte) {
-	c := &wamWSClient{isAdmin: isAdmin, send: make(chan []byte, 64)}
+func (h *WamHub) wamServe(ctx context.Context, conn *websocket.Conn, email string, isAdmin bool, hello []byte) {
+	c := &wamWSClient{email: email, isAdmin: isAdmin, send: make(chan []byte, 64), kick: make(chan struct{})}
 	h.wamAdd(c)
 	defer h.wamRemove(c)
 
@@ -79,6 +93,9 @@ func (h *WamHub) wamServe(ctx context.Context, conn *websocket.Conn, isAdmin boo
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-c.kick:
+			conn.Close(websocket.StatusPolicyViolation, "access revoked")
 			return
 		case data := <-c.send:
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)

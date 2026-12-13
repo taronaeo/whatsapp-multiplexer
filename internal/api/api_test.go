@@ -107,7 +107,8 @@ func wamSetup(t *testing.T) (http.Handler, *wamFakeWA, *store.WamStore) {
 	}
 	t.Cleanup(func() { st.WamClose() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := &config.WamConfig{Org: config.WamOrg{Name: "Acme"}, Server: config.WamServer{PublicURL: "https://wa.example.com"}}
+	cfg := &config.WamConfig{Org: config.WamOrg{Name: "Acme"}, Server: config.WamServer{PublicURL: "https://wa.example.com"},
+		Authz: config.WamAuthz{AdminEmails: []string{"boss@example.com"}}}
 	fwa := &wamFakeWA{st: st}
 	fa := wamFakeAuth{users: map[string]*auth.WamUser{
 		"user":  {Email: "alice@example.com", Sub: "s-alice"},
@@ -305,5 +306,41 @@ func TestWamAPIProfile(t *testing.T) {
 		if r := wamDo(h, "POST", p, "user", "", true); r.Code != 403 {
 			t.Fatalf("non-admin %s = %d", p, r.Code)
 		}
+	}
+}
+
+func TestWamAccessList(t *testing.T) {
+	h, _, st := wamSetup(t)
+	if r := wamDo(h, "POST", "/api/admin/access", "user", `{"email":"pal@gmail.com"}`, true); r.Code != 403 {
+		t.Fatalf("non-admin grant = %d", r.Code)
+	}
+	for _, bad := range []string{`{"email":"nope"}`, `{"email":"A B <a@b.com>"}`, `{"email":""}`} {
+		if r := wamDo(h, "POST", "/api/admin/access", "admin", bad, true); r.Code != 400 {
+			t.Fatalf("bad email %s = %d", bad, r.Code)
+		}
+	}
+	r := wamDo(h, "POST", "/api/admin/access", "admin", `{"email":" Pal@Gmail.com "}`, true)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"email":"pal@gmail.com"`) || !strings.Contains(r.Body.String(), `"added_by":"boss@example.com"`) {
+		t.Fatalf("grant = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "POST", "/api/admin/access", "admin", `{"email":"pal@gmail.com"}`, true); r.Code != 409 {
+		t.Fatalf("duplicate grant = %d", r.Code)
+	}
+	if r := wamDo(h, "POST", "/api/admin/access", "admin", `{"email":"boss@example.com"}`, true); r.Code != 409 {
+		t.Fatalf("config email grant = %d", r.Code)
+	}
+	if r := wamDo(h, "DELETE", "/api/admin/access/boss@example.com", "admin", "", true); r.Code != 409 {
+		t.Fatalf("revoking a config admin = %d", r.Code)
+	}
+	if r := wamDo(h, "DELETE", "/api/admin/access/pal%40gmail.com", "admin", "", true); r.Code != 200 || strings.Contains(r.Body.String(), "pal@gmail.com") {
+		t.Fatalf("revoke = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "DELETE", "/api/admin/access/pal@gmail.com", "admin", "", true); r.Code != 404 {
+		t.Fatalf("second revoke = %d", r.Code)
+	}
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM wam_audit_log WHERE action IN ('access.granted','access.revoked') AND target = 'pal@gmail.com'`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("audit entries = %d", n)
 	}
 }

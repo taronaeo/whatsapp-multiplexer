@@ -154,6 +154,14 @@ CREATE TABLE wam_media (
 `,
 	// v5: per-chat AI moderation switch (NULL = config default).
 	`ALTER TABLE wam_chats ADD COLUMN moderation INTEGER;`,
+	// v6: emails admins allowed to sign in from Settings (on top of config.json).
+	`
+CREATE TABLE wam_allowed_emails (
+	email    TEXT PRIMARY KEY,
+	added_by TEXT NOT NULL,
+	added_at INTEGER NOT NULL
+);
+`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

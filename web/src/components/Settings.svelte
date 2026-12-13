@@ -6,6 +6,7 @@
   import Unlink from '@lucide/svelte/icons/unlink';
   import Lock from '@lucide/svelte/icons/lock';
   import Smartphone from '@lucide/svelte/icons/smartphone';
+  import AccessList from './AccessList.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
@@ -164,6 +165,10 @@
             <p class="flex items-center gap-1.5 px-5 text-xs text-muted-foreground"><Lock class="size-3" /> Only admins can link or unlink WhatsApp.</p>
           {/if}
         </div>
+
+        {#if isAdmin}
+          <AccessList />
+        {/if}
 
         <p class="px-5 text-xs text-muted-foreground md:hidden">Signed in as {wamState.me?.email}</p>
       </div>

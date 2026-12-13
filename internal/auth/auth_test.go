@@ -43,19 +43,22 @@ func TestWamCheckClaims(t *testing.T) {
 		Authz: config.WamAuthz{AllowedDomains: []string{"example.com"}, AllowedEmails: []string{"x@gmail.com"}, AdminEmails: []string{"root@gmail.com"}},
 	}
 	cases := []struct {
-		email    string
-		verified bool
-		hd, want string
+		email      string
+		verified   bool
+		hd, want   string
+		inSettings bool
 	}{
-		{"a@example.com", true, "example.com", ""},
-		{"a@example.com", false, "example.com", "email_not_verified"},
-		{"x@gmail.com", true, "", "hosted_domain_mismatch"},
-		{"root@gmail.com", true, "", ""}, // admins are exempt from hd
-		{"a@evil.com", true, "example.com", "not_in_allowlist"},
-		{"", true, "example.com", "no_email_claim"},
+		{"a@example.com", true, "example.com", "", false},
+		{"a@example.com", false, "example.com", "email_not_verified", false},
+		{"x@gmail.com", true, "", "", false},    // named in allowed_emails: exempt from hd
+		{"root@gmail.com", true, "", "", false}, // admins are exempt from hd
+		{"new@gmail.com", true, "", "", true},   // added in Settings: exempt from hd
+		{"other@gmail.com", true, "", "hosted_domain_mismatch", false},
+		{"a@evil.com", true, "example.com", "not_in_allowlist", false},
+		{"", true, "example.com", "no_email_claim", false},
 	}
 	for _, c := range cases {
-		if got := WamCheckClaims(cfg, c.email, c.verified, c.hd); got != c.want {
+		if got := WamCheckClaims(cfg, c.email, c.verified, c.hd, c.inSettings); got != c.want {
 			t.Errorf("WamCheckClaims(%q,%v,%q) = %q, want %q", c.email, c.verified, c.hd, got, c.want)
 		}
 	}

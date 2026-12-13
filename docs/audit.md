@@ -12,6 +12,7 @@ Every action is written to `wam_audit_log`, an append-only table.
 | --- | --- | --- | --- |
 | `server.started` / `server.stopped` | system | | |
 | `auth.login` / `auth.logout` | email | email | IP address, admin flag |
+| `access.granted` / `access.revoked` | admin email | the email allowed or revoked | Settings → Sign-in access |
 | `auth.denied` | email or empty | email | reason: `not_in_allowlist`, `hosted_domain_mismatch`, `email_not_verified`, `state_mismatch`, … |
 | `auth.admin_denied` | email | path | Non-admin hit an admin endpoint |
 | `message.send` / `message.edit` / `message.revoke` / `message.react` | email or hook | `chat/msgid` | Payload SHA-256, length, quoted ID, original sender for revokes |
