@@ -60,6 +60,9 @@ Contacts are the organisation's address book. Every signed-in user can list them
 | POST | `/api/admin/wa/pair` | Start QR pairing. QR codes arrive as `wa.status` events with `qr` (a PNG data URL). |
 | POST | `/api/admin/wa/pair-phone` | `{phone}` → `{code}` for phone-number linking (pairing must be in progress) |
 | POST | `/api/admin/wa/logout` | Unlink the WhatsApp account |
+| GET | `/api/admin/access` | Who may sign in: `{admin_emails, config_emails, allowed_domains, emails: [{email, added_by, added_at}]}` |
+| POST | `/api/admin/access` | Body `{"email": "..."}`. Allows an email to sign in, then returns the list. 400 for an invalid address, 409 if it's already allowed. |
+| DELETE | `/api/admin/access/{email}` | Revokes an email added in Settings, signs it out and disconnects its tabs, then returns the list. 409 for emails set in `config.json`. |
 | GET | `/api/admin/audit?actor=&action=&before_id=&limit=` | Audit entries, newest first |
 | GET | `/api/admin/audit.csv` | CSV export |
 | GET | `/api/admin/audit/verify` | Hash chain verification |

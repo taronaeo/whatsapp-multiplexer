@@ -48,7 +48,14 @@ Copy the **Client ID** and **Client secret**.
 export WAM_OIDC_CLIENT_SECRET='GOCSPX-...'
 ```
 
-`hosted_domain` makes the server require the Workspace `hd` claim. Without it, a personal Gmail address would pass the domain check only if you list it in `allowed_emails`.
+`hosted_domain` makes the server require the Workspace `hd` claim for anyone not named individually.
+
+### Allowing personal gmail.com accounts
+
+1. In **Google Auth Platform → Audience**, the user type must be **External**. An **Internal** app rejects every account outside your Workspace before it reaches this server.
+2. Set the publishing status to **In production**. While it's **Testing**, only accounts listed as test users can sign in. With only the `openid email profile` scopes, Google doesn't require app verification.
+3. In `config.json`, leave `hosted_domain` empty. Otherwise Google's account picker only offers your Workspace accounts.
+4. Add each person in **Settings → Sign-in access**. Being External doesn't open the app to everyone: the server still only lets in admins, `allowed_domains`, and the emails on that list.
 
 ## 5. Test
 

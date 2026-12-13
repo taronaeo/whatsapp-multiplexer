@@ -28,7 +28,7 @@ The server reads `config.json`. The path comes from `-config` or the `WAM_CONFIG
 | `client_secret` | | Client secret. Prefer `client_secret_env`. |
 | `client_secret_env` | | Name of the env var that holds the secret, e.g. `WAM_OIDC_CLIENT_SECRET` |
 | `scopes` | `openid email profile` | Must include `openid` |
-| `hosted_domain` | `""` | Google Workspace domain. When set, the ID token's `hd` claim must match it (admins are exempt) and `hd=` is sent as a UI hint. |
+| `hosted_domain` | `""` | Google Workspace domain. When set, the ID token's `hd` claim must match it, except for emails named individually (admins, `allowed_emails`, or added in Settings), and `hd=` is sent as a hint that makes Google's account picker show only that domain. Leave it empty if people sign in with personal gmail.com accounts. |
 | `provider_name` | `Google` / org name | Label on the sign-in button |
 
 The login uses Authorization Code + PKCE, with `state` bound to a cookie and an ID-token `nonce`. `email_verified` must be true.
@@ -39,11 +39,19 @@ Authorization is **email based**. No roles or groups are needed from the identit
 
 | Field | Description |
 | --- | --- |
-| `allowed_domains` | Anyone with a verified email in these domains may use the app |
-| `allowed_emails` | Extra individual emails, e.g. contractors on gmail.com |
-| `admin_emails` | **At least one required.** Admins can link or unlink WhatsApp and view and export the audit log. Admins are always allowed in. |
+| `allowed_domains` | Anyone with a verified email in these domains may use the app. Leave empty to allow only listed emails. |
+| `allowed_emails` | Extra individual emails, e.g. contractors on gmail.com. Usually left empty: admins add people in Settings instead. |
+| `admin_emails` | **At least one required.** Admins can link or unlink WhatsApp, manage sign-in access, and view and export the audit log. Admins are always allowed in. |
 
-Matching is case-insensitive. Authorization is re-checked on every request. To remove someone, delete them from the config and restart, and their existing sessions stop working.
+**Settings → Sign-in access.** Admins can allow more emails from the app, without editing the config or restarting. They're stored in the database (`wam_allowed_emails`), listed with who added them and when, and can be revoked there. Revoking deletes the person's sessions and disconnects their open tabs straight away. Grants and revocations are audited as `access.granted` and `access.revoked`. Emails set in `config.json` are shown there too, but can only be changed in the config.
+
+A minimal setup lets only the admins in at first, and they add everyone else in Settings:
+
+```json
+"authz": { "allowed_domains": [], "allowed_emails": [], "admin_emails": ["it-lead@acme.com"] }
+```
+
+Matching is case-insensitive. Authorization is re-checked on every request. To remove someone set in the config, delete them from the config and restart, and their existing sessions stop working.
 
 ## `moderation`
 

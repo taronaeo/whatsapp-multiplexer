@@ -210,7 +210,7 @@ func (a *WamAuth) WamHandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := wamNormEmail(c.Email)
-	if reason := WamCheckClaims(a.cfg, email, wamTruthy(c.EmailVerified), c.HD); reason != "" {
+	if reason := WamCheckClaims(a.cfg, email, wamTruthy(c.EmailVerified), c.HD, a.wamInSettings(ctx, email)); reason != "" {
 		fail(reason, email, http.StatusForbidden)
 		return
 	}
@@ -231,19 +231,37 @@ func (a *WamAuth) WamHandleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
+// wamInSettings reports whether an admin allowed email from Settings.
+func (a *WamAuth) wamInSettings(ctx context.Context, email string) bool {
+	ok, err := a.store.WamIsEmailAllowed(ctx, wamNormEmail(email))
+	if err != nil {
+		a.log.Error("allowed emails lookup", "err", err)
+	}
+	return ok
+}
+
+// wamAllowed is WamIsAllowed plus the emails admins added in Settings.
+func (a *WamAuth) wamAllowed(ctx context.Context, email string) bool {
+	return WamIsAllowed(a.cfg.Authz, email) || a.wamInSettings(ctx, email)
+}
+
 // WamCheckClaims applies the verified-email, hosted-domain and allowlist rules.
+// inSettings says whether an admin added the email in Settings. Emails named
+// individually (config or Settings) may sign in from outside hosted_domain, so
+// a personal gmail.com account can be allowed one address at a time.
 // It returns an empty string when the user is allowed, otherwise a denial reason.
-func WamCheckClaims(cfg *config.WamConfig, email string, emailVerified bool, hd string) string {
+func WamCheckClaims(cfg *config.WamConfig, email string, emailVerified bool, hd string, inSettings bool) string {
 	if email == "" {
 		return "no_email_claim"
 	}
 	if !emailVerified {
 		return "email_not_verified"
 	}
-	if cfg.OIDC.HostedDomain != "" && !strings.EqualFold(hd, cfg.OIDC.HostedDomain) && !WamIsAdmin(cfg.Authz, email) {
+	listed := inSettings || WamIsListed(cfg.Authz, email)
+	if cfg.OIDC.HostedDomain != "" && !strings.EqualFold(hd, cfg.OIDC.HostedDomain) && !listed {
 		return "hosted_domain_mismatch"
 	}
-	if !WamIsAllowed(cfg.Authz, email) {
+	if !listed && !WamIsAllowed(cfg.Authz, email) {
 		return "not_in_allowlist"
 	}
 	return ""
@@ -264,7 +282,7 @@ func (a *WamAuth) WamHandleLogout(w http.ResponseWriter, r *http.Request) {
 var WamErrUnauthenticated = errors.New("unauthenticated")
 
 // WamUserFromRequest resolves the session cookie. Authorization is re-checked
-// against the current config, so removing someone from the config locks them out.
+// against the current config and the Settings list, so removing someone locks them out.
 func (a *WamAuth) WamUserFromRequest(r *http.Request) (*WamUser, error) {
 	c, err := r.Cookie(WamSessionCookie)
 	if err != nil || c.Value == "" {
@@ -274,7 +292,7 @@ func (a *WamAuth) WamUserFromRequest(r *http.Request) (*WamUser, error) {
 	if err != nil {
 		return nil, WamErrUnauthenticated
 	}
-	if !WamIsAllowed(a.cfg.Authz, sess.Email) {
+	if !a.wamAllowed(r.Context(), sess.Email) {
 		return nil, WamErrUnauthenticated
 	}
 	return &WamUser{Email: sess.Email, Sub: sess.Sub, Name: sess.Name, IsAdmin: WamIsAdmin(a.cfg.Authz, sess.Email)}, nil

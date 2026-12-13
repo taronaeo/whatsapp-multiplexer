@@ -209,3 +209,32 @@ func TestWamMediaStorage(t *testing.T) {
 		t.Fatalf("cached: %s %s %v", mime, data, err)
 	}
 }
+
+func TestWamAllowedEmails(t *testing.T) {
+	ctx := context.Background()
+	st, _ := WamOpen(ctx, ":memory:")
+	defer st.WamClose()
+	if ok, err := st.WamAddAllowedEmail(ctx, "a@gmail.com", "admin@x.com"); !ok || err != nil {
+		t.Fatalf("add: %v %v", ok, err)
+	}
+	if ok, _ := st.WamAddAllowedEmail(ctx, "a@gmail.com", "admin@x.com"); ok {
+		t.Fatal("duplicate add should report false")
+	}
+	if ok, _ := st.WamIsEmailAllowed(ctx, "a@gmail.com"); !ok {
+		t.Fatal("should be allowed")
+	}
+	tok, _ := st.WamCreateSession(ctx, WamSession{Email: "a@gmail.com", Sub: "1", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	list, _ := st.WamListAllowedEmails(ctx)
+	if len(list) != 1 || list[0].AddedBy != "admin@x.com" {
+		t.Fatalf("list = %+v", list)
+	}
+	if ok, err := st.WamRemoveAllowedEmail(ctx, "a@gmail.com"); !ok || err != nil {
+		t.Fatalf("remove: %v %v", ok, err)
+	}
+	if ok, _ := st.WamIsEmailAllowed(ctx, "a@gmail.com"); ok {
+		t.Fatal("should be revoked")
+	}
+	if _, err := st.WamGetSession(ctx, tok); err == nil {
+		t.Fatal("revoking must sign the person out")
+	}
+}

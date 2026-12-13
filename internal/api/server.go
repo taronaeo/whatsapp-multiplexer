@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -105,6 +106,9 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("POST /api/admin/wa/pair", s.wamAdmin(s.wamPair))
 	mux.Handle("POST /api/admin/wa/pair-phone", s.wamAdmin(s.wamPairPhone))
 	mux.Handle("POST /api/admin/wa/logout", s.wamAdmin(s.wamWALogout))
+	mux.Handle("GET /api/admin/access", s.wamAdmin(s.wamAccessList))
+	mux.Handle("POST /api/admin/access", s.wamAdmin(s.wamAccessAdd))
+	mux.Handle("DELETE /api/admin/access/{email}", s.wamAdmin(s.wamAccessRevoke))
 	mux.Handle("GET /api/admin/audit", s.wamAdmin(s.wamAuditList))
 	mux.Handle("GET /api/admin/audit.csv", s.wamAdmin(s.wamAuditCSV))
 	mux.Handle("GET /api/admin/audit/verify", s.wamAdmin(s.wamAuditVerify))
@@ -429,6 +433,86 @@ func (s *WamServer) wamParticipants(w http.ResponseWriter, r *http.Request, _ *a
 	wamJSON(w, http.StatusOK, list)
 }
 
+// ---- sign-in access (Settings → Access) ----
+
+func wamLowerAll(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v = auth.WamNormEmail(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// wamAccessList shows who may sign in: config.json entries (read-only) and the
+// emails admins added in Settings (revocable).
+func (s *WamServer) wamAccessList(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	list, err := s.store.WamListAllowedEmails(r.Context())
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "listing access failed")
+		return
+	}
+	wamJSON(w, http.StatusOK, map[string]any{
+		"admin_emails":    wamLowerAll(s.cfg.Authz.AdminEmails),
+		"config_emails":   wamLowerAll(s.cfg.Authz.AllowedEmails),
+		"allowed_domains": wamLowerAll(s.cfg.Authz.AllowedDomains),
+		"emails":          list,
+	})
+}
+
+func (s *WamServer) wamAccessAdd(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := wamDecode(r, &body); err != nil {
+		wamError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	email := auth.WamNormEmail(body.Email)
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || addr.Name != "" || len(email) > 254 {
+		wamError(w, http.StatusBadRequest, "enter a valid email address, like name@gmail.com")
+		return
+	}
+	if auth.WamIsListed(s.cfg.Authz, email) {
+		wamError(w, http.StatusConflict, "this email is already allowed in config.json")
+		return
+	}
+	created, err := s.store.WamAddAllowedEmail(r.Context(), email, u.Email)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "saving failed")
+		return
+	}
+	if !created {
+		wamError(w, http.StatusConflict, "this email is already allowed")
+		return
+	}
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "access.granted", email, nil)
+	s.wamAccessList(w, r, u)
+}
+
+func (s *WamServer) wamAccessRevoke(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
+	email := auth.WamNormEmail(r.PathValue("email"))
+	if auth.WamIsListed(s.cfg.Authz, email) {
+		wamError(w, http.StatusConflict, "this email is set in config.json; remove it there and restart")
+		return
+	}
+	removed, err := s.store.WamRemoveAllowedEmail(r.Context(), email)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "revoking failed")
+		return
+	}
+	if !removed {
+		wamError(w, http.StatusNotFound, "this email is not on the list")
+		return
+	}
+	// Signed out everywhere: sessions are deleted and open tabs are disconnected.
+	s.hub.wamDisconnect(email)
+	_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "access.revoked", email, nil)
+	s.wamAccessList(w, r, u)
+}
+
 // wamSetModeration switches AI moderation on or off for one chat (admins only).
 func (s *WamServer) wamSetModeration(w http.ResponseWriter, r *http.Request, u *auth.WamUser) {
 	var body struct {
@@ -665,7 +749,7 @@ func (s *WamServer) wamWebSocket(w http.ResponseWriter, r *http.Request) {
 		st.QR = ""
 	}
 	hello, _ := json.Marshal(core.WamEvent{Type: core.WamEvtWAStatus, Data: st})
-	s.hub.wamServe(r.Context(), conn, u.IsAdmin, hello)
+	s.hub.wamServe(r.Context(), conn, u.Email, u.IsAdmin, hello)
 }
 
 // wamSPA serves the embedded frontend, falling back to index.html for client routes.
