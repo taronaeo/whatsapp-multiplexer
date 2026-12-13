@@ -11,6 +11,7 @@
   import { cn } from '$lib/utils.js';
   import Login from './components/Login.svelte';
   import NavRail from './components/NavRail.svelte';
+  import Watermark from './components/Watermark.svelte';
   import ChatList from './components/ChatList.svelte';
   import Conversation from './components/Conversation.svelte';
   import AuditLog from './components/AuditLog.svelte';
@@ -99,5 +100,6 @@
         <NavRail variant="bottom" class="md:hidden" />
       {/if}
     </div>
+    <Watermark email={wamState.me.email} />
   {/if}
 </Tooltip.Provider>
