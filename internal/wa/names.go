@@ -102,6 +102,13 @@ func (c *WamClient) WamContactName(ctx context.Context, jid string) string {
 func (c *WamClient) WamNameChats(ctx context.Context, chats []*core.WamChat) {
 	for _, ch := range chats {
 		ch.LastMsgText = c.wamReplaceMentions(ctx, ch.LastMsgText)
+		if ch.LastMsgSender != "" {
+			if name := c.WamContactName(ctx, ch.LastMsgSender); name != "" {
+				ch.LastMsgSenderName = name
+			} else if ch.LastMsgSenderName != "" {
+				ch.LastMsgSenderName = "~ " + ch.LastMsgSenderName
+			}
+		}
 		if !ch.IsGroup {
 			if name := c.WamContactName(ctx, ch.JID); name != "" {
 				ch.Name = name

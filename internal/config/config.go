@@ -49,6 +49,9 @@ var WamDevicePlatforms = []string{"desktop", "chrome", "firefox", "safari", "edg
 type WamOrg struct {
 	Name    string `json:"name"`
 	LogoURL string `json:"logo_url"`
+	// IconURL is the app icon (home screen, browser tab): a square-ish PNG or
+	// JPEG, as an http(s) URL or a file path. Empty keeps the built-in icon.
+	IconURL string `json:"icon_url"`
 }
 
 type WamServer struct {

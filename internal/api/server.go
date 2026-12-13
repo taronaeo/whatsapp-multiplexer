@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -77,6 +78,7 @@ type WamServer struct {
 	log     *slog.Logger
 	hooks   WamHookManager
 	hookEnv hooks.WamHookEnv
+	icons   atomic.Pointer[wamIconSet] // the org's icons, once loaded
 }
 
 // WamHookManager switches hooks on and off (implemented by *hooks.WamDispatcher).
@@ -153,6 +155,7 @@ func (s *WamServer) WamHandler() http.Handler {
 
 	mux.HandleFunc("GET /ws", s.wamWebSocket)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /manifest.webmanifest", s.wamManifest)
 	mux.Handle("GET /", s.wamSPA())
 
 	return s.wamSecurityHeaders(mux)
@@ -1158,12 +1161,38 @@ func (s *WamServer) wamWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 // wamSPA serves the embedded frontend, falling back to index.html for client routes.
+// wamManifest makes the app installable ("Add to Home Screen"), named after the org.
+func (s *WamServer) wamManifest(w http.ResponseWriter, _ *http.Request) {
+	name := s.cfg.Org.Name
+	if name == "" {
+		name = "WhatsApp Multiplexer"
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": "/", "name": name, "short_name": name, "start_url": "/", "scope": "/",
+		"display": "standalone", "orientation": "portrait",
+		"background_color": "#0a0a0a", "theme_color": "#0a0a0a",
+		"icons": []map[string]string{
+			{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+			{"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+			{"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+		},
+	})
+}
+
 func (s *WamServer) wamSPA() http.Handler {
 	files := http.FileServerFS(s.static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p == "" {
 			p = "index.html"
+		}
+		if icon := s.wamIcon(p); icon != nil {
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Write(icon)
+			return
 		}
 		if _, err := fs.Stat(s.static, p); err != nil {
 			if strings.HasPrefix(p, "api/") || strings.Contains(p, ".") {
@@ -1175,7 +1204,7 @@ func (s *WamServer) wamSPA() http.Handler {
 			p = "index.html"
 			r = r2
 		}
-		if p == "index.html" {
+		if p == "index.html" || p == "sw.js" {
 			w.Header().Set("Cache-Control", "no-cache")
 		} else if strings.HasPrefix(p, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

@@ -30,7 +30,7 @@
     <h1 class="text-2xl font-semibold tracking-tight">Calls</h1>
     <p class="text-sm text-muted-foreground">Incoming calls are declined automatically. Call back from your phone.</p>
   </header>
-  <ul class="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-4">
+  <ul class="min-h-0 flex-1 overflow-y-auto pb-tabbar md:pb-4">
     {#each calls as c (c.chat_jid + c.id)}
       {@const video = c.text.includes('video')}
       <li>

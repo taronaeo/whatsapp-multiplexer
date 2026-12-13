@@ -1,7 +1,8 @@
 {
   "org": {
     "name": "Acme Corp",
-    "logo_url": ""
+    "logo_url": "",
+    "icon_url": ""
   },
   "server": {
     "listen": ":8080",

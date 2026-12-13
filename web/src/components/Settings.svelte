@@ -87,7 +87,7 @@
       </Button>
       <h1 class="text-lg font-semibold">Link WhatsApp</h1>
     </header>
-    <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-28 md:pb-6">
+    <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-tabbar md:pb-6">
       <div class="mx-auto grid max-w-xl gap-4">
         <ol class="list-decimal space-y-1 rounded-2xl bg-muted/60 py-4 pr-4 pl-9 text-sm">
           <li>Open WhatsApp on the phone that owns the shared number.</li>
@@ -126,7 +126,7 @@
     <header class="shrink-0 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-3 md:px-6">
       <h1 class="mx-auto max-w-xl text-2xl font-semibold tracking-tight">You</h1>
     </header>
-    <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-28 md:pb-6 md:px-6">
+    <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-tabbar md:pb-6 md:px-6">
       <div class="mx-auto grid max-w-xl gap-6">
         <!-- Profile preview of the linked account -->
         <div class="flex items-center gap-4 rounded-2xl bg-muted/60 p-5">

@@ -150,7 +150,9 @@ func (s *WamStore) WamListChats(ctx context.Context, limit int) ([]*core.WamChat
 func (s *WamStore) wamQueryChats(ctx context.Context, tail string, args ...any) ([]*core.WamChat, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me, c.moderation,
-	(SELECT COUNT(*) FROM wam_messages m WHERE m.chat_jid = c.jid AND m.from_me = 0 AND m.is_read = 0 AND m.revoked_at IS NULL)
+	(SELECT COUNT(*) FROM wam_messages m WHERE m.chat_jid = c.jid AND m.from_me = 0 AND m.is_read = 0 AND m.revoked_at IS NULL),
+	CASE WHEN c.is_group AND NOT c.last_msg_from_me THEN COALESCE((SELECT m.sender_jid || char(31) || m.sender_name FROM wam_messages m
+		WHERE m.chat_jid = c.jid ORDER BY m.ts DESC LIMIT 1), '') ELSE '' END
 FROM wam_chats c `+tail, args...)
 	if err != nil {
 		return nil, err
@@ -161,9 +163,11 @@ FROM wam_chats c `+tail, args...)
 		var c core.WamChat
 		var last int64
 		var mod sql.NullBool
-		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread); err != nil {
+		var sender string
+		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread, &sender); err != nil {
 			return nil, err
 		}
+		c.LastMsgSender, c.LastMsgSenderName, _ = strings.Cut(sender, "\x1f")
 		if mod.Valid {
 			c.Moderation = &mod.Bool
 		}

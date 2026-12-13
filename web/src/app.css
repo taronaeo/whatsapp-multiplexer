@@ -152,8 +152,28 @@
 	#app {
 		height: 100%;
 	}
+	/* Feel like a native app on phones: the page itself never scrolls or
+	   rubber-bands; each list scrolls on its own without bouncing, and
+	   long-presses don't pop up the browser's tap highlight. */
+	html,
 	body {
-		-webkit-font-smoothing: antialiased;
+		overflow: hidden;
 		overscroll-behavior: none;
 	}
+	body {
+		-webkit-font-smoothing: antialiased;
+		-webkit-tap-highlight-color: transparent;
+	}
+	/* Only real scrolling lists stop at their ends. Not every element: cards
+	   and bubbles that clip their corners would then swallow the wheel and
+	   scrolling would stall while the pointer is over them. */
+	.overflow-y-auto {
+		overscroll-behavior-y: none;
+	}
+}
+
+/* Room under scrolling screens so the floating tab bar never covers the last
+   item: the bar (about 4.5rem) plus a gap, above the home indicator. */
+@utility pb-tabbar {
+	padding-bottom: calc(max(env(safe-area-inset-bottom), 0.75rem) + 6.5rem);
 }
