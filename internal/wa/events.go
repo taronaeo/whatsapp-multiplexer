@@ -1,0 +1,273 @@
+package wa
+
+import (
+	"context"
+	"time"
+
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+
+	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
+)
+
+func (c *WamClient) wamHandleEvent(raw any) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	switch evt := raw.(type) {
+	case *events.Message:
+		c.wamHandleMessage(ctx, evt, true)
+	case *events.HistorySync:
+		go c.wamHandleHistorySync(evt) // can be large; don't block the event loop
+	case *events.Receipt:
+		c.wamHandleReceipt(ctx, evt)
+	case *events.Connected:
+		cli := c.wamClient()
+		st := WamStatus{State: WamStateConnected}
+		if cli.Store.ID != nil {
+			st.JID = cli.Store.ID.ToNonAD().String()
+		}
+		st.PushName = cli.Store.PushName
+		c.wamSetStatus(st)
+		go c.wamSyncGroups()
+	case *events.Disconnected:
+		if c.WamStatus().State == WamStateConnected {
+			c.wamSetStatus(WamStatus{State: WamStateDisconnected, JID: c.WamStatus().JID})
+		}
+	case *events.PairSuccess:
+		c.wamResetProfile()
+		_ = c.auditor.WamWrite(ctx, core.WamSystemActor, "wa.paired", evt.ID.ToNonAD().String(), map[string]any{"platform": evt.Platform, "business_name": evt.BusinessName})
+		c.wamSetStatus(WamStatus{State: WamStateConnecting, JID: evt.ID.ToNonAD().String()})
+	case *events.LoggedOut:
+		_ = c.auditor.WamWrite(ctx, core.WamSystemActor, "wa.logged_out", "", map[string]any{"on_connect": evt.OnConnect, "reason": evt.Reason.String()})
+		go c.wamResetDevice() // whatsmeow already deleted the device store
+	case *events.GroupInfo:
+		if evt.Name != nil {
+			_ = c.store.WamSetChatName(ctx, evt.JID.String(), evt.Name.Name, true, false)
+			c.wamPublishChat(ctx, evt.JID.String())
+		}
+		c.wamInvalidateAdmin(evt.JID.String())
+	case *events.JoinedGroup:
+		_ = c.store.WamSetChatName(ctx, evt.JID.String(), evt.GroupName.Name, true, false)
+	}
+}
+
+// wamNormalizeChat maps DM chats addressed by LID to the phone-number JID, so a
+// contact doesn't show up as two different chats.
+func (c *WamClient) wamNormalizeChat(ctx context.Context, src types.MessageSource) types.JID {
+	chat := src.Chat.ToNonAD()
+	if src.IsGroup || chat.Server != types.HiddenUserServer {
+		return chat
+	}
+	alt := src.SenderAlt
+	if src.IsFromMe {
+		alt = src.RecipientAlt
+	}
+	if alt.Server == types.DefaultUserServer {
+		return alt.ToNonAD()
+	}
+	if pn, err := c.wamClient().Store.LIDs.GetPNForLID(ctx, chat); err == nil && !pn.IsEmpty() {
+		return pn.ToNonAD()
+	}
+	return chat
+}
+
+// wamDisplayName finds the best display name for a user JID.
+func (c *WamClient) wamDisplayName(ctx context.Context, jid types.JID, pushName string) string {
+	if info, err := c.wamClient().Store.Contacts.GetContact(ctx, jid.ToNonAD()); err == nil && info.Found {
+		for _, n := range []string{info.FullName, info.FirstName, info.PushName, info.BusinessName} {
+			if n != "" {
+				return n
+			}
+		}
+	}
+	if pushName != "" {
+		return pushName
+	}
+	if jid.Server == types.DefaultUserServer {
+		return "+" + jid.User
+	}
+	return jid.User
+}
+
+func (c *WamClient) wamHandleMessage(ctx context.Context, evt *events.Message, live bool) {
+	chat := c.wamNormalizeChat(ctx, evt.Info.MessageSource)
+	chatStr := chat.String()
+	if chat.Server == types.BroadcastServer || chat.Server == types.NewsletterServer {
+		return // status updates and channels are out of scope
+	}
+
+	if pm := evt.Message.GetProtocolMessage(); pm != nil {
+		targetID := pm.GetKey().GetID()
+		switch pm.GetType() {
+		case waE2E.ProtocolMessage_REVOKE:
+			if err := c.store.WamMarkRevoked(ctx, chatStr, targetID, evt.Info.Timestamp); err != nil {
+				c.log.Error("mark revoked", "err", err)
+				return
+			}
+			c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageRevoked, Data: map[string]any{"chat_jid": chatStr, "id": targetID}})
+			c.wamPublishChat(ctx, chatStr)
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			newText := wamTextOf(pm.GetEditedMessage())
+			if err := c.store.WamMarkEdited(ctx, chatStr, targetID, newText, evt.Info.Timestamp); err != nil {
+				c.log.Error("mark edited", "err", err)
+				return
+			}
+			if m, err := c.store.WamGetMessage(ctx, chatStr, targetID); err == nil {
+				c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageEdited, Data: m})
+				c.wamPublishChat(ctx, chatStr)
+				if live {
+					c.wamDispatch(m) // edited text is re-checked by hooks (e.g. moderation)
+				}
+			}
+		}
+		return
+	}
+
+	kind, text, ci := wamExtract(evt.Message)
+	if kind == "" {
+		return
+	}
+	m := &core.WamMessage{
+		ChatJID:   chatStr,
+		ID:        evt.Info.ID,
+		SenderJID: evt.Info.Sender.ToNonAD().String(),
+		FromMe:    evt.Info.IsFromMe,
+		IsGroup:   evt.Info.IsGroup,
+		Timestamp: evt.Info.Timestamp,
+		Kind:      kind,
+		Text:      text,
+		Read:      !live,
+	}
+	if m.FromMe {
+		m.SenderName = "You"
+		m.Status = "sent"
+	} else {
+		m.SenderName = c.wamDisplayName(ctx, evt.Info.Sender, evt.Info.PushName)
+	}
+	if ci != nil && ci.GetStanzaID() != "" {
+		m.QuotedID = ci.GetStanzaID()
+		m.QuotedText = wamTextOf(ci.GetQuotedMessage())
+	}
+	inserted, err := c.store.WamUpsertMessage(ctx, m)
+	if err != nil {
+		c.log.Error("store message", "err", err)
+		return
+	}
+	if !inserted {
+		return
+	}
+	c.wamEnsureChatName(ctx, chat, evt.Info)
+	if live {
+		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtMessageNew, Data: m})
+		c.wamPublishChat(ctx, chatStr)
+		c.wamDispatch(m)
+	}
+}
+
+func (c *WamClient) wamDispatch(m *core.WamMessage) {
+	c.mu.RLock()
+	fn := c.onIncoming
+	c.mu.RUnlock()
+	if fn != nil {
+		fn(m)
+	}
+}
+
+func (c *WamClient) wamEnsureChatName(ctx context.Context, chat types.JID, info types.MessageInfo) {
+	existing, err := c.store.WamGetChat(ctx, chat.String())
+	if err != nil || existing.Name != "" {
+		return
+	}
+	if chat.Server == types.GroupServer {
+		go func() {
+			gctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if gi, err := c.wamClient().GetGroupInfo(gctx, chat); err == nil {
+				_ = c.store.WamSetChatName(gctx, chat.String(), gi.Name, true, false)
+				c.wamPublishChat(gctx, chat.String())
+			}
+		}()
+		return
+	}
+	push := ""
+	if !info.IsFromMe {
+		push = info.PushName
+	}
+	_ = c.store.WamSetChatName(ctx, chat.String(), c.wamDisplayName(ctx, chat, push), false, true)
+}
+
+func (c *WamClient) wamPublishChat(ctx context.Context, jid string) {
+	if ch, err := c.store.WamGetChat(ctx, jid); err == nil {
+		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtChatUpdated, Data: ch})
+	}
+}
+
+func (c *WamClient) wamHandleReceipt(ctx context.Context, evt *events.Receipt) {
+	chat := c.wamNormalizeChat(ctx, evt.MessageSource).String()
+	switch evt.Type {
+	case types.ReceiptTypeReadSelf:
+		// Read on the phone or another linked device.
+		_ = c.store.WamMarkReadIDs(ctx, chat, evt.MessageIDs)
+		c.wamPublishChat(ctx, chat)
+	case types.ReceiptTypeDelivered, types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		if evt.IsFromMe {
+			return
+		}
+		status := "delivered"
+		if evt.Type != types.ReceiptTypeDelivered {
+			status = "read"
+		}
+		if err := c.store.WamSetStatus(ctx, chat, evt.MessageIDs, status); err != nil {
+			c.log.Error("set status", "err", err)
+			return
+		}
+		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtReceipt, Data: map[string]any{"chat_jid": chat, "ids": evt.MessageIDs, "status": status}})
+	}
+}
+
+func (c *WamClient) wamHandleHistorySync(evt *events.HistorySync) {
+	ctx := context.Background()
+	cli := c.wamClient()
+	count := 0
+	for _, conv := range evt.Data.GetConversations() {
+		chatJID, err := types.ParseJID(conv.GetID())
+		if err != nil {
+			continue
+		}
+		for _, hm := range conv.GetMessages() {
+			msgEvt, err := cli.ParseWebMessage(chatJID, hm.GetMessage())
+			if err != nil {
+				continue
+			}
+			c.wamHandleMessage(ctx, msgEvt, false)
+			count++
+		}
+		norm := c.wamNormalizeChat(ctx, types.MessageSource{Chat: chatJID, IsGroup: chatJID.Server == types.GroupServer}).String()
+		if name := conv.GetName(); name != "" {
+			_ = c.store.WamSetChatName(ctx, norm, name, chatJID.Server == types.GroupServer, false)
+		}
+		if n := conv.GetUnreadCount(); n > 0 {
+			_ = c.store.WamSetUnreadLatest(ctx, norm, int(n))
+		}
+	}
+	if count > 0 {
+		c.log.Info("history sync stored", "messages", count, "type", evt.Data.GetSyncType().String())
+		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtChatsResync})
+	}
+}
+
+// wamSyncGroups refreshes group names after connecting.
+func (c *WamClient) wamSyncGroups() {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	groups, err := c.wamClient().GetJoinedGroups(ctx)
+	if err != nil {
+		c.log.Warn("get joined groups", "err", err)
+		return
+	}
+	for _, g := range groups {
+		_ = c.store.WamSetChatName(ctx, g.JID.String(), g.Name, true, false)
+		c.wamCacheAdmin(g)
+	}
+}

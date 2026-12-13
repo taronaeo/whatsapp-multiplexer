@@ -1,0 +1,9 @@
+# runtime data (SQLite incl. WhatsApp session keys) and local config with secrets
+/data/
+/config.json
+/bin/
+
+# frontend
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep

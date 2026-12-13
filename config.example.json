@@ -1,0 +1,46 @@
+{
+  "org": {
+    "name": "Acme Corp",
+    "logo_url": ""
+  },
+  "server": {
+    "listen": ":8080",
+    "public_url": "http://localhost:8080",
+    "db_path": "data/app.db",
+    "session_ttl_hours": 12,
+    "log_level": "info"
+  },
+  "oidc": {
+    "issuer": "https://accounts.google.com",
+    "client_id": "YOUR_CLIENT_ID.apps.googleusercontent.com",
+    "client_secret_env": "WAM_OIDC_CLIENT_SECRET",
+    "scopes": ["openid", "email", "profile"],
+    "hosted_domain": ""
+  },
+  "authz": {
+    "allowed_domains": ["acme.com"],
+    "allowed_emails": [],
+    "admin_emails": ["it-lead@acme.com"]
+  },
+  "moderation": {
+    "enabled": false,
+    "scope": "groups",
+    "provider": "ollama",
+    "endpoint": "http://10.0.0.5:11434",
+    "model": "granite3-guardian:2b",
+    "risks": ["harm", "profanity", "social_bias"],
+    "threshold": 0.5,
+    "timeout_ms": 5000,
+    "fail_mode": "open",
+    "action": "revoke",
+    "notice_text": "",
+    "url_blocklist": [],
+    "url_allowlist": ["acme.com"],
+    "safe_browsing_api_key_env": ""
+  },
+  "hooks": {
+    "workers": 4,
+    "timeout_ms": 15000,
+    "queue_size": 256
+  }
+}
