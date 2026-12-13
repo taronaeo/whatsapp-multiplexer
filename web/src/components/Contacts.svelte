@@ -110,7 +110,7 @@
     </div>
   </div>
 
-  <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4 md:px-4">
+  <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-28 md:px-4 md:pb-4">
     {#each groups as g (g.letter)}
       <div class="sticky top-0 z-10 bg-background/95 px-3 py-1 text-xs font-semibold text-brand-text backdrop-blur">{g.letter}</div>
       <ul class="md:max-w-3xl">

@@ -7,11 +7,13 @@ export class WamApiError extends Error {
   }
 }
 
-// body is sent as JSON; rawBody (a string) is sent as-is with contentType.
-export async function wamApi(path, { method = 'GET', body, rawBody, contentType } = {}) {
+// body is sent as JSON; rawBody (a string) is sent as-is with contentType;
+// form (FormData) is sent as multipart, with the browser setting the boundary.
+export async function wamApi(path, { method = 'GET', body, rawBody, contentType, form } = {}) {
   const headers = { 'X-Requested-With': 'wam' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (rawBody !== undefined) headers['Content-Type'] = contentType || 'text/plain';
+  if (form !== undefined) rawBody = form;
+  else if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (rawBody !== undefined && form === undefined) headers['Content-Type'] = contentType || 'text/plain';
   const res = await fetch(path, {
     method,
     headers,
@@ -34,11 +36,42 @@ export const wamFetchMessages = (jid, before) =>
   wamApi(`/api/chats/${enc(jid)}/messages?limit=50${before ? `&before=${before}` : ''}`);
 export const wamSendText = (jid, text, quotedId) =>
   wamApi(`/api/chats/${enc(jid)}/messages`, { method: 'POST', body: { text, quoted_id: quotedId || '' } });
+
+function wamMessageForm(text, quotedId, file, sendAt) {
+  const f = new FormData();
+  f.set('text', text || '');
+  f.set('quoted_id', quotedId || '');
+  if (sendAt) f.set('send_at', sendAt);
+  if (file) f.set('file', file, file.name);
+  return f;
+}
+// wamSendFile sends a file with an optional caption.
+export const wamSendFile = (jid, text, quotedId, file) =>
+  wamApi(`/api/chats/${enc(jid)}/messages`, { method: 'POST', form: wamMessageForm(text, quotedId, file) });
+// wamScheduleMessage stores a message (text and/or file) to send at sendAt (ISO time).
+export const wamScheduleMessage = (jid, text, quotedId, file, sendAt) =>
+  wamApi(`/api/chats/${enc(jid)}/scheduled`, { method: 'POST', form: wamMessageForm(text, quotedId, file, sendAt) });
+export const wamSendPoll = (jid, question, options, multiple) =>
+  wamApi(`/api/chats/${enc(jid)}/polls`, { method: 'POST', body: { question, options, multiple } });
+export const wamVotePoll = (jid, id, options) => wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/vote`, { method: 'POST', body: { options } });
+export const wamSendEvent = (jid, event) => wamApi(`/api/chats/${enc(jid)}/events`, { method: 'POST', body: event });
+export const wamRespondEvent = (jid, id, response) =>
+  wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/rsvp`, { method: 'POST', body: { response } });
+export const wamSendContactCard = (jid, name, phone) => wamApi(`/api/chats/${enc(jid)}/contact-cards`, { method: 'POST', body: { name, phone } });
+export const wamFetchCalls = () => wamApi('/api/calls');
+export const wamFetchChatInfo = (jid) => wamApi(`/api/chats/${enc(jid)}/info`);
+export const wamFetchChatMedia = (jid, kind) => wamApi(`/api/chats/${enc(jid)}/media?kind=${enc(kind)}`);
+export const wamFetchScheduled = (jid) => wamApi(`/api/scheduled?chat_jid=${enc(jid)}`);
+export const wamCancelScheduled = (id) => wamApi(`/api/scheduled/${enc(id)}`, { method: 'DELETE' });
 export const wamEditMessage = (jid, id, text) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'PATCH', body: { text } });
+export const wamReactMessage = (jid, id, emoji) =>
+  wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}/react`, { method: 'POST', body: { emoji } });
 export const wamDeleteMessage = (jid, id) =>
   wamApi(`/api/chats/${enc(jid)}/messages/${enc(id)}`, { method: 'DELETE' });
 export const wamSetModeration = (jid, enabled) => wamApi(`/api/chats/${enc(jid)}/moderation`, { method: 'PUT', body: { enabled } });
+export const wamFetchHooks = () => wamApi('/api/admin/hooks');
+export const wamSwitchHook = (name, on) => wamApi(`/api/admin/hooks/${enc(name)}`, { method: 'PUT', body: { on } });
 export const wamFetchAccess = () => wamApi('/api/admin/access');
 export const wamGrantAccess = (email) => wamApi('/api/admin/access', { method: 'POST', body: { email } });
 export const wamRevokeAccess = (email) => wamApi(`/api/admin/access/${enc(email)}`, { method: 'DELETE' });

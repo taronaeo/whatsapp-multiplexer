@@ -1,5 +1,7 @@
 <script>
   import MessageCircle from '@lucide/svelte/icons/message-circle';
+  import Phone from '@lucide/svelte/icons/phone';
+  import CircleUser from '@lucide/svelte/icons/circle-user';
   import Settings from '@lucide/svelte/icons/settings';
   import Contact from '@lucide/svelte/icons/contact';
   import ScrollText from '@lucide/svelte/icons/scroll-text';
@@ -19,34 +21,65 @@
   const unreadChats = $derived(wamState.chats.reduce((n, c) => n + (c.unread ? 1 : 0), 0));
   const waDown = $derived(!!wamState.waStatus && wamState.waStatus.state !== 'connected');
 
-  // The phone bottom bar has Chats, Contacts and Settings. Admins reach the
-  // audit log from the side rail on wider screens or the chat list's menu.
-  const items = $derived([
-    { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
-    { key: 'contacts', label: 'Contacts', icon: Contact },
-    { key: 'settings', label: 'Settings', icon: Settings, dot: waDown },
-    ...(wamState.me.is_admin && variant === 'rail' ? [{ key: 'audit', label: 'Audit log', icon: ScrollText, admin: true }] : []),
-  ]);
+  // Like WhatsApp on iPhone (minus Updates and Communities): Calls, Chats, You.
+  // Contacts open from the chat list's "New chat" button; wider screens also
+  // list them, and admins get the audit log, in the side rail.
+  const items = $derived(
+    variant === 'bottom'
+      ? [
+          { key: 'calls', label: 'Calls', icon: Phone },
+          { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
+          { key: 'settings', label: 'You', icon: CircleUser, dot: waDown, you: true },
+        ]
+      : [
+          { key: 'calls', label: 'Calls', icon: Phone },
+          { key: 'chats', label: 'Chats', icon: MessageCircle, count: unreadChats },
+          { key: 'contacts', label: 'Contacts', icon: Contact },
+          { key: 'settings', label: 'You', icon: CircleUser, dot: waDown },
+          ...(wamState.me.is_admin ? [{ key: 'audit', label: 'Audit log', icon: ScrollText, admin: true }] : []),
+        ]
+  );
+  const photo = $derived(wamState.waProfile?.picture_id ? `/api/wa/profile/photo?v=${encodeURIComponent(wamState.waProfile.picture_id)}` : '');
+  const badge = (n) => (n > 99 ? '99+' : String(n));
 
   const wamIsOn = (key) => wamState.view === key;
   const wamGo = (key) => (wamState.view = key);
 </script>
 
 {#if variant === 'bottom'}
-  <nav class={cn('grid shrink-0 border-t bg-background pb-[env(safe-area-inset-bottom)]', className)} style:grid-template-columns="repeat({items.length}, minmax(0, 1fr))">
-    {#each items as item (item.key)}
-      <button
-        class={cn('relative flex flex-col items-center gap-1 py-2 text-xs text-muted-foreground', wamIsOn(item.key) && 'text-foreground')}
-        onclick={() => wamGo(item.key)}
-      >
-        <span class={cn('relative rounded-full px-5 py-1', wamIsOn(item.key) && 'bg-brand-soft text-brand-text')}>
-          <item.icon class="size-5" />
-          {#if item.count}<Badge class="absolute -top-1 right-1 h-4 min-w-4 px-1 text-[10px]">{item.count}</Badge>{/if}
-          {#if item.dot}<span class="absolute top-0.5 right-4 size-2 rounded-full bg-destructive"></span>{/if}
-        </span>
-        {item.label}
-      </button>
-    {/each}
+  <!-- Floating "liquid glass" tab bar: translucent, blurred, with a soft highlight. -->
+  <nav
+    class={cn('pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4 pb-[max(env(safe-area-inset-bottom),0.75rem)]', className)}
+    aria-label="Main"
+  >
+    <div
+      class="pointer-events-auto relative flex w-full max-w-sm items-stretch gap-1 overflow-hidden rounded-full border border-white/15 bg-background/55 p-1.5 shadow-[0_10px_40px_-8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl backdrop-saturate-150"
+    >
+      <span class="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-white/10 to-transparent"></span>
+      {#each items as item (item.key)}
+        <button
+          class={cn(
+            'relative flex flex-1 flex-col items-center gap-0.5 rounded-full py-1.5 text-[11px] font-medium text-foreground/80 transition-colors',
+            wamIsOn(item.key) && 'bg-foreground/10 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+          )}
+          aria-current={wamIsOn(item.key) ? 'page' : undefined}
+          onclick={() => wamGo(item.key)}
+        >
+          <span class="relative grid h-7 place-items-center">
+            {#if item.you && photo}
+              <img src={photo} alt="" class="size-7 rounded-full object-cover ring-1 ring-white/20" />
+            {:else}
+              <item.icon class="size-6" strokeWidth={1.75} />
+            {/if}
+            {#if item.count}
+              <span class="absolute -top-1 left-3.5 min-w-5 rounded-full bg-primary px-1.5 text-center text-[11px] leading-5 font-semibold text-primary-foreground">{badge(item.count)}</span>
+            {/if}
+            {#if item.dot}<span class="absolute top-0 -right-0.5 size-2.5 rounded-full border-2 border-background bg-destructive"></span>{/if}
+          </span>
+          {item.label}
+        </button>
+      {/each}
+    </div>
   </nav>
 {:else}
   <nav class={cn('w-16 shrink-0 flex-col justify-between border-r bg-sidebar p-2 lg:w-60', className)}>

@@ -67,6 +67,7 @@ type WamClient struct {
 	cli        *whatsmeow.Client
 	status     WamStatus
 	onIncoming func(*core.WamMessage)
+	onCall     func(*core.WamCall)
 
 	adminMu    sync.Mutex
 	adminCache map[string]wamAdminEntry

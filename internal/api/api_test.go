@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +20,7 @@ import (
 	"github.com/taronaeo/whatsapp-multiplexer/internal/auth"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/config"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/hooks"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/store"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/wa"
 )
@@ -23,6 +28,7 @@ import (
 type wamFakeWA struct {
 	st        *store.WamStore
 	lastActor core.WamActor
+	sent      []string
 }
 
 func (f *wamFakeWA) WamSendText(ctx context.Context, a core.WamActor, chat, text, q string) (*core.WamMessage, error) {
@@ -49,14 +55,49 @@ func (f *wamFakeWA) WamProfile(context.Context) (wa.WamProfile, error) {
 	return wa.WamProfile{State: "connected", JID: "6511112222@s.whatsapp.net", Phone: "6511112222", Name: "Acme Support", About: "Hi"}, nil
 }
 func (f *wamFakeWA) WamProfilePhoto(context.Context) ([]byte, error) { return nil, wa.WamErrNoPhoto }
-func (f *wamFakeWA) WamMedia(_ context.Context, chat, id string) ([]byte, string, error) {
+func (f *wamFakeWA) WamMedia(_ context.Context, chat, id string) ([]byte, string, string, error) {
 	switch id {
 	case "STK":
-		return []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp", nil
+		return []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp", "", nil
+	case "DOC":
+		return []byte("<html><script>alert(1)</script>"), "text/html", "notes.html", nil
 	case "OLD":
-		return nil, "", wa.WamErrMediaGone
+		return nil, "", "", wa.WamErrMediaGone
 	}
-	return nil, "", wa.WamErrNoMedia
+	return nil, "", "", wa.WamErrNoMedia
+}
+func (f *wamFakeWA) WamSendEvent(_ context.Context, a core.WamActor, chat string, in wa.WamEventInput) (*core.WamMessage, error) {
+	if in.Name == "" {
+		return nil, errors.New("the event name must be 1 to 100 characters")
+	}
+	f.sent = append(f.sent, "event:"+in.Name)
+	return &core.WamMessage{ChatJID: chat, ID: "E1", Kind: "event", Text: in.Name}, nil
+}
+func (f *wamFakeWA) WamRespondEvent(_ context.Context, a core.WamActor, chat, id, resp string) error {
+	f.sent = append(f.sent, "rsvp:"+id+":"+resp)
+	return nil
+}
+func (f *wamFakeWA) WamSendContact(_ context.Context, a core.WamActor, chat, name, phone string) (*core.WamMessage, error) {
+	f.sent = append(f.sent, "contact:"+name+":"+phone)
+	return &core.WamMessage{ChatJID: chat, ID: "K1", Kind: "contact", Text: name}, nil
+}
+func (f *wamFakeWA) WamChatInfo(_ context.Context, chat string) (*core.WamChatInfo, error) {
+	return &core.WamChatInfo{JID: chat, Phone: "6590000001", About: "Hey there"}, nil
+}
+func (f *wamFakeWA) WamSendPoll(_ context.Context, a core.WamActor, chat, q string, opts []string, multi bool) (*core.WamMessage, error) {
+	if len(opts) < 2 {
+		return nil, errors.New("a poll needs 2 to 12 options")
+	}
+	f.sent = append(f.sent, "poll:"+q)
+	return &core.WamMessage{ChatJID: chat, ID: "P1", Kind: "poll", Text: q, FromMe: true}, nil
+}
+func (f *wamFakeWA) WamVotePoll(_ context.Context, a core.WamActor, chat, id string, opts []string) error {
+	f.sent = append(f.sent, "vote:"+id+":"+strings.Join(opts, ","))
+	return nil
+}
+func (f *wamFakeWA) WamSendMedia(_ context.Context, a core.WamActor, chat, caption, q string, att core.WamAttachment) (*core.WamMessage, error) {
+	f.sent = append(f.sent, "file:"+att.Name+":"+caption)
+	return &core.WamMessage{ChatJID: chat, ID: "M1", Kind: "document", Text: caption, FromMe: true}, nil
 }
 func (f *wamFakeWA) WamNameChats(context.Context, []*core.WamChat) {}
 func (f *wamFakeWA) WamNameMessages(_ context.Context, msgs []*core.WamMessage) {
@@ -342,5 +383,191 @@ func TestWamAccessList(t *testing.T) {
 	st.DB.QueryRow(`SELECT COUNT(*) FROM wam_audit_log WHERE action IN ('access.granted','access.revoked') AND target = 'pal@gmail.com'`).Scan(&n)
 	if n != 2 {
 		t.Fatalf("audit entries = %d", n)
+	}
+}
+
+type wamFakeHooks struct{ on map[string]bool }
+
+func (f *wamFakeHooks) WamStatuses() []hooks.WamHookStatus {
+	return []hooks.WamHookStatus{{Name: "moderation", Title: "Moderation", On: f.on["moderation"]}}
+}
+func (f *wamFakeHooks) WamEnable(_ context.Context, _ hooks.WamHookEnv, name string) error {
+	if name != "moderation" {
+		return hooks.WamErrUnknownHook
+	}
+	if f.on["broken"] {
+		return errors.New("test check against http://10.0.0.5:11434 failed: connection refused")
+	}
+	f.on[name] = true
+	return nil
+}
+func (f *wamFakeHooks) WamDisable(name string) error {
+	if name != "moderation" {
+		return hooks.WamErrUnknownHook
+	}
+	f.on[name] = false
+	return nil
+}
+func (f *wamFakeHooks) WamIsOn(name string) bool { return f.on[name] }
+
+func TestWamHookSwitch(t *testing.T) {
+	ctx := context.Background()
+	st, _ := store.WamOpen(ctx, ":memory:")
+	defer st.WamClose()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := &config.WamConfig{Org: config.WamOrg{Name: "Acme"}, Server: config.WamServer{PublicURL: "https://wa.example.com"}}
+	fa := wamFakeAuth{users: map[string]*auth.WamUser{"user": {Email: "a@x.com"}, "admin": {Email: "boss@x.com", IsAdmin: true}}}
+	srv := WamNewServer(cfg, st, audit.WamNewAuditor(st.DB, log), fa, &wamFakeWA{st: st}, WamNewHub(log), fstest.MapFS{}, log)
+	fh := &wamFakeHooks{on: map[string]bool{}}
+	srv.WamSetHooks(fh, hooks.WamHookEnv{})
+	h := srv.WamHandler()
+
+	if r := wamDo(h, "GET", "/api/admin/hooks", "user", "", true); r.Code != 403 {
+		t.Fatalf("non-admin list = %d", r.Code)
+	}
+	if r := wamDo(h, "PUT", "/api/admin/hooks/moderation", "admin", `{"on":true}`, true); r.Code != 200 || !strings.Contains(r.Body.String(), `"on":true`) {
+		t.Fatalf("enable = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "GET", "/api/config/public", "", "", false); !strings.Contains(r.Body.String(), `"moderation_active":true`) {
+		t.Fatalf("public config should show moderation on: %s", r.Body.String())
+	}
+	if saved, _ := st.WamHookSwitches(ctx); !saved["moderation"] {
+		t.Fatal("switch must be saved")
+	}
+	fh.on["broken"] = true
+	if r := wamDo(h, "PUT", "/api/admin/hooks/moderation", "admin", `{"on":true}`, true); r.Code != 422 || !strings.Contains(r.Body.String(), "connection refused") {
+		t.Fatalf("failing enable = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "PUT", "/api/admin/hooks/moderation", "admin", `{"on":false}`, true); r.Code != 200 {
+		t.Fatalf("disable = %d", r.Code)
+	}
+	if saved, _ := st.WamHookSwitches(ctx); saved["moderation"] {
+		t.Fatal("off must be saved")
+	}
+	if r := wamDo(h, "PUT", "/api/admin/hooks/nope", "admin", `{"on":true}`, true); r.Code != 404 {
+		t.Fatalf("unknown = %d", r.Code)
+	}
+	if r := wamDo(h, "PUT", "/api/admin/hooks/moderation", "admin", `{}`, true); r.Code != 400 {
+		t.Fatalf("bad body = %d", r.Code)
+	}
+	var n int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM wam_audit_log WHERE action IN ('hook.enabled','hook.enable_failed','hook.disabled')`).Scan(&n)
+	if n != 3 {
+		t.Fatalf("audit rows = %d", n)
+	}
+}
+
+func wamMultipart(t *testing.T, fields map[string]string, fileName string, data []byte) (string, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		mw.WriteField(k, v)
+	}
+	if fileName != "" {
+		fw, _ := mw.CreateFormFile("file", fileName)
+		fw.Write(data)
+	}
+	mw.Close()
+	return buf.String(), mw.FormDataContentType()
+}
+
+func wamDoRaw(h http.Handler, method, path, cookie, body, ctype string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: auth.WamSessionCookie, Value: cookie})
+	req.Header.Set("X-Requested-With", "wam")
+	req.Header.Set("Content-Type", ctype)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestWamSendAttachmentAndDownload(t *testing.T) {
+	h, fwa, _ := wamSetup(t)
+	body, ct := wamMultipart(t, map[string]string{"text": "invoice"}, "inv.pdf", []byte("%PDF-1.4"))
+	if r := wamDoRaw(h, "POST", "/api/chats/123@g.us/messages", "user", body, ct); r.Code != 200 {
+		t.Fatalf("send file = %d %s", r.Code, r.Body.String())
+	}
+	if len(fwa.sent) == 0 || fwa.sent[len(fwa.sent)-1] != "file:inv.pdf:invoice" {
+		t.Fatalf("sent = %v", fwa.sent)
+	}
+	big, ct2 := wamMultipart(t, nil, "big.bin", make([]byte, wa.WamMaxAttachment+10))
+	if r := wamDoRaw(h, "POST", "/api/chats/123@g.us/messages", "user", big, ct2); r.Code != 413 {
+		t.Fatalf("too big = %d", r.Code)
+	}
+	// An HTML document must download, never render in our origin.
+	r := wamDo(h, "GET", "/api/chats/123@g.us/messages/DOC/media", "user", "", false)
+	if r.Code != 200 || r.Header().Get("Content-Type") != "application/octet-stream" || !strings.Contains(r.Header().Get("Content-Disposition"), `attachment; filename=notes.html`) {
+		t.Fatalf("doc download = %d %v", r.Code, r.Header())
+	}
+}
+
+func TestWamScheduledAPI(t *testing.T) {
+	h, _, st := wamSetup(t)
+	future := time.Now().Add(time.Hour).Format(time.RFC3339)
+	body, ct := wamMultipart(t, map[string]string{"text": "good morning", "send_at": future}, "a.jpg", []byte("\xff\xd8\xff"))
+	r := wamDoRaw(h, "POST", "/api/chats/123@g.us/scheduled", "user", body, ct)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"file_name":"a.jpg"`) || !strings.Contains(r.Body.String(), `"created_by":"alice@example.com"`) {
+		t.Fatalf("schedule = %d %s", r.Code, r.Body.String())
+	}
+	past, ct3 := wamMultipart(t, map[string]string{"text": "x", "send_at": time.Now().Add(-time.Hour).Format(time.RFC3339)}, "", nil)
+	if r := wamDoRaw(h, "POST", "/api/chats/123@g.us/scheduled", "user", past, ct3); r.Code != 400 {
+		t.Fatalf("past = %d", r.Code)
+	}
+	empty, ct4 := wamMultipart(t, map[string]string{"send_at": future}, "", nil)
+	if r := wamDoRaw(h, "POST", "/api/chats/123@g.us/scheduled", "user", empty, ct4); r.Code != 400 {
+		t.Fatalf("empty = %d", r.Code)
+	}
+	if r := wamDo(h, "GET", "/api/scheduled?chat_jid=123@g.us", "user", "", false); !strings.Contains(r.Body.String(), "good morning") {
+		t.Fatalf("list = %s", r.Body.String())
+	}
+	list, _ := st.WamListScheduled(context.Background(), "")
+	id := fmt.Sprint(list[0].ID)
+	if r := wamDo(h, "DELETE", "/api/scheduled/"+id, "admin", "", true); r.Code != 204 {
+		t.Fatalf("cancel = %d", r.Code)
+	}
+	if r := wamDo(h, "DELETE", "/api/scheduled/"+id, "admin", "", true); r.Code != 409 {
+		t.Fatalf("second cancel = %d", r.Code)
+	}
+}
+
+func TestWamPollEndpoints(t *testing.T) {
+	h, fwa, _ := wamSetup(t)
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/polls", "user", `{"question":"Lunch?","options":["Pizza","Sushi"]}`, true); r.Code != 200 || !strings.Contains(r.Body.String(), `"kind":"poll"`) {
+		t.Fatalf("poll = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/polls", "user", `{"question":"Lunch?","options":["Pizza"]}`, true); r.Code != 400 {
+		t.Fatalf("one option = %d", r.Code)
+	}
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/messages/P1/vote", "user", `{"options":["Sushi"]}`, true); r.Code != 204 || fwa.sent[len(fwa.sent)-1] != "vote:P1:Sushi" {
+		t.Fatalf("vote = %d %v", r.Code, fwa.sent)
+	}
+}
+
+func TestWamEventAndContactEndpoints(t *testing.T) {
+	h, fwa, _ := wamSetup(t)
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/events", "user", `{"name":"Team lunch","start":"2026-12-20T12:00:00Z"}`, true); r.Code != 200 {
+		t.Fatalf("event = %d %s", r.Code, r.Body.String())
+	}
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/messages/E1/rsvp", "user", `{"response":"going"}`, true); r.Code != 204 {
+		t.Fatalf("rsvp = %d", r.Code)
+	}
+	if r := wamDo(h, "POST", "/api/chats/123@g.us/contact-cards", "user", `{"name":"Ann","phone":"+65 9000 0001"}`, true); r.Code != 200 {
+		t.Fatalf("contact = %d", r.Code)
+	}
+	if got := strings.Join(fwa.sent, "|"); !strings.Contains(got, "event:Team lunch|rsvp:E1:going|contact:Ann:+65 9000 0001") {
+		t.Fatalf("sent = %s", got)
+	}
+}
+
+func TestWamChatInfoAndMedia(t *testing.T) {
+	h, _, _ := wamSetup(t)
+	if r := wamDo(h, "GET", "/api/chats/6590000001@s.whatsapp.net/info", "user", "", false); r.Code != 200 || !strings.Contains(r.Body.String(), "Hey there") {
+		t.Fatalf("info = %d %s", r.Code, r.Body.String())
+	}
+	for _, k := range []string{"media", "docs", "links"} {
+		if r := wamDo(h, "GET", "/api/chats/6590000001@s.whatsapp.net/media?kind="+k, "user", "", false); r.Code != 200 {
+			t.Fatalf("%s = %d %s", k, r.Code, r.Body.String())
+		}
 	}
 }

@@ -16,6 +16,7 @@
   import AuditLog from './components/AuditLog.svelte';
   import Settings from './components/Settings.svelte';
   import Contacts from './components/Contacts.svelte';
+  import Calls from './components/Calls.svelte';
 
   let loading = $state(true);
 
@@ -66,6 +67,8 @@
           <main class="min-w-0 flex-1"><AuditLog /></main>
         {:else if wamState.view === 'settings'}
           <main class="min-w-0 flex-1"><Settings /></main>
+        {:else if wamState.view === 'calls'}
+          <main class="min-w-0 flex-1"><Calls /></main>
         {:else if wamState.view === 'contacts'}
           <main class="min-w-0 flex-1"><Contacts /></main>
         {:else}

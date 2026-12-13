@@ -1,6 +1,33 @@
 # Message hooks
 
-A hook is Go code that runs for each live message: incoming messages, messages sent from the phone, and edits. History-sync messages are excluded. Hooks are compiled into the binary and registered in `cmd/server/main.go` → `wamRegisterHooks`.
+A hook is Go code that runs for each live message: incoming messages, messages sent from the phone, and edits. History-sync messages are excluded. Hooks are compiled into the binary. Each hook lives in its own file (or package) and **registers itself** from `init()`, so it appears in **Settings → Hooks**, where admins switch it on and off at any time.
+
+## Settings → Hooks
+
+- Every registered hook is listed with its title, description and an on/off switch. Only admins see this section.
+- **Switching on** builds the hook and, if it implements `hooks.WamChecker`, runs its `WamCheck`. If either fails, the hook stays off, the error appears as a toast straight away and stays under the hook until it's switched on successfully.
+- Switches are saved in the database (`wam_hook_switches`), so they survive restarts. Until an admin switches a hook, its `DefaultOn` decides.
+- If a hook that was on fails to start when the server starts, it stays off, its error is shown in Settings, and the failure is audited as `hook.start_failed`.
+- Audited as `hook.enabled`, `hook.disabled` and `hook.enable_failed`.
+
+## Built-in hooks
+
+| Name | Title | Default | What it does |
+| --- | --- | --- | --- |
+| `moderation` | Moderation | `moderation.enabled` | Checks messages in the chats you pick for harmful text and bad links, and deletes them. See [moderation.md](moderation.md). |
+| `reject-calls` | Reject incoming calls | on | Declines every incoming voice and video call, leaves a missed-call note in the chat (and the Calls tab), and audits `call.rejected`. |
+
+## Call hooks
+
+A hook can also handle incoming calls by implementing `hooks.WamCallHook`:
+
+```go
+type WamCallHook interface {
+    WamHookCall(ctx context.Context, call *hooks.WamCall, act hooks.WamCallActions) error
+}
+```
+
+`WamCall` has `ID`, `ChatJID`, `From`, `Video`, `Group` and `At`. `act.WamRejectCall(ctx, actor, call)` declines it. Call hooks run immediately (not queued) because the phone is ringing, with the same timeout and panic recovery as message hooks.
 
 ## Interface
 
@@ -71,13 +98,32 @@ func (WamOfficeHours) WamHookMessage(ctx *hooks.WamCtx, m *hooks.WamMessage) err
 }
 ```
 
-Register it:
+Make it known, in the same file:
 
 ```go
-// cmd/server/main.go, in wamRegisterHooks
-if err := d.WamRegisterHook(myhooks.WamOfficeHours{}); err != nil {
-    return err
+func init() {
+    hooks.WamRegister(hooks.WamHookInfo{
+        Name:        "office-hours", // must match WamName()
+        Title:       "Office hours auto-reply",
+        Description: "Replies to direct messages outside 9am–6pm.",
+        DefaultOn:   func(*config.WamConfig) bool { return false },
+        Build: func(env hooks.WamHookEnv) (hooks.WamHook, error) {
+            return WamOfficeHours{}, nil // return an error saying what to fix if it can't run
+        },
+    })
 }
+```
+
+Then compile it in by adding a blank import to `cmd/server/hooks.go`:
+
+```go
+import (
+    _ "github.com/taronaeo/whatsapp-multiplexer/internal/hooks/moderation"
+    _ "github.com/taronaeo/whatsapp-multiplexer/internal/myhooks"
+)
+```
+
+`Build` gets `env.Config`, `env.Store` and `env.Log`. To check an external service when the hook is switched on, implement `WamCheck(ctx context.Context) error` on the hook. `WamRegister` panics on a duplicate name, so mistakes show up at start-up.
 ```
 
 ## Testing hooks

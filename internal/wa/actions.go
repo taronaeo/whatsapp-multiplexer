@@ -79,22 +79,11 @@ func (c *WamClient) WamSendText(ctx context.Context, actor core.WamActor, chat, 
 	}
 	text, mentioned := c.wamMentionContext(ctx, jid, text)
 	msg := &waE2E.Message{Conversation: proto.String(text)}
-	var quotedText string
-	if quotedID != "" {
-		q, err := c.store.WamGetMessage(ctx, chat, quotedID)
-		if err != nil {
-			return nil, fmt.Errorf("quoted message: %w", err)
-		}
-		quotedText = q.Text
-		ci := &waE2E.ContextInfo{
-			StanzaID:      proto.String(q.ID),
-			QuotedMessage: &waE2E.Message{Conversation: proto.String(q.Text)},
-		}
-		if q.FromMe {
-			ci.Participant = proto.String(c.wamOwnJID().String())
-		} else {
-			ci.Participant = proto.String(q.SenderJID)
-		}
+	ci, quotedText, err := c.wamQuoteContext(ctx, chat, quotedID)
+	if err != nil {
+		return nil, err
+	}
+	if ci != nil {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: ci}}
 	}
 	msg = wamWithMentions(msg, mentioned)
@@ -242,6 +231,7 @@ func (c *WamClient) WamReact(ctx context.Context, actor core.WamActor, chat, id,
 		return err
 	}
 	c.wamRecord(ctx, actor, "react", chat, id, emoji, map[string]any{"emoji": emoji})
+	c.wamSaveReaction(ctx, chat, id, c.wamOwnJID().String(), emoji, time.Now(), true)
 	return nil
 }
 

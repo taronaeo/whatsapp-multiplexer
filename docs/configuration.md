@@ -39,13 +39,13 @@ Authorization is **email based**. No roles or groups are needed from the identit
 
 | Field | Description |
 | --- | --- |
-| `allowed_domains` | Anyone with a verified email in these domains may use the app. Leave empty to allow only listed emails. |
+| `allowed_domains` | Empty by default. Anyone with a verified email in these domains may use the app, so only add a domain if everyone in it should get in without being added in Settings. |
 | `allowed_emails` | Extra individual emails, e.g. contractors on gmail.com. Usually left empty: admins add people in Settings instead. |
 | `admin_emails` | **At least one required.** Admins can link or unlink WhatsApp, manage sign-in access, and view and export the audit log. Admins are always allowed in. |
 
 **Settings → Sign-in access.** Admins can allow more emails from the app, without editing the config or restarting. They're stored in the database (`wam_allowed_emails`), listed with who added them and when, and can be revoked there. Revoking deletes the person's sessions and disconnects their open tabs straight away. Grants and revocations are audited as `access.granted` and `access.revoked`. Emails set in `config.json` are shown there too, but can only be changed in the config.
 
-A minimal setup lets only the admins in at first, and they add everyone else in Settings:
+The default setup lets only the admins in at first, and they add everyone else in Settings:
 
 ```json
 "authz": { "allowed_domains": [], "allowed_emails": [], "admin_emails": ["it-lead@acme.com"] }
@@ -59,7 +59,7 @@ See [moderation.md](moderation.md).
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `enabled` | `false` | Turns the moderation hook on |
+| `enabled` | `false` | Whether the Moderation hook is on before an admin switches it in **Settings → Hooks**. After that, the saved switch wins. |
 | `scope` | `selected` | Which chats are moderated if no admin has switched them on or off with the shield button in the chat header. `selected`: none (only chats switched on). `groups`: all groups. `all`: groups and one-to-one chats. |
 | `provider` | `ollama` | `ollama` or `openai` (OpenAI-compatible, e.g. vLLM) |
 | `endpoint` | | Base URL of the model server. Empty means only URL checks run. |
@@ -82,6 +82,17 @@ See [moderation.md](moderation.md).
 | `workers` | `4` | Concurrent hook executions |
 | `timeout_ms` | `15000` | Per-hook deadline |
 | `queue_size` | `256` | Pending hook jobs. When the queue is full, jobs are dropped and audited as `hook.dropped`. |
+
+## `google_drive`
+
+Optional. Adds **Google Drive** to the attach menu: staff pick a file with the Google Picker and it's attached like a local file. Only works when `oidc.issuer` is Google, because it reuses the login OAuth client.
+
+| Field | Description |
+| --- | --- |
+| `api_key` | A browser API key from the same Google Cloud project, restricted to your site's URL (HTTP referrers) and the Picker API |
+| `app_id` | The Google Cloud project number |
+
+Setup in that project: enable the **Google Picker API** and **Google Drive API**; add your site's address under the OAuth client's **Authorized JavaScript origins**; add the `drive.file` scope to the consent screen (it only grants access to files the user picks). Google Docs, Sheets and Slides are attached as PDFs. When it's configured, the page's Content-Security-Policy also allows Google's sign-in and Picker scripts and frames.
 
 ## `whatsapp`
 

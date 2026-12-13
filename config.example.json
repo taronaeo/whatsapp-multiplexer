@@ -18,7 +18,7 @@
     "hosted_domain": ""
   },
   "authz": {
-    "allowed_domains": ["acme.com"],
+    "allowed_domains": [],
     "allowed_emails": [],
     "admin_emails": ["it-lead@acme.com"]
   },
@@ -46,5 +46,9 @@
   "whatsapp": {
     "device_name": "Acme Corp",
     "platform": "desktop"
+  },
+  "google_drive": {
+    "api_key": "",
+    "app_id": ""
   }
 }

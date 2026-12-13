@@ -54,6 +54,12 @@ ON CONFLICT (jid) DO NOTHING`,
 		m + `DELETE FROM wam_messages WHERE chat_jid IN (SELECT l FROM m)`, // copies already present under the phone number
 		m + `UPDATE OR IGNORE wam_media SET chat_jid = m.p FROM m WHERE wam_media.chat_jid = m.l`,
 		m + `DELETE FROM wam_media WHERE chat_jid IN (SELECT l FROM m)`,
+		m + `UPDATE OR REPLACE wam_poll_votes SET voter_jid = m.p FROM m WHERE wam_poll_votes.voter_jid = m.l`,
+		m + `UPDATE OR REPLACE wam_poll_votes SET chat_jid = m.p FROM m WHERE wam_poll_votes.chat_jid = m.l`,
+		m + `UPDATE OR IGNORE wam_polls SET chat_jid = m.p FROM m WHERE wam_polls.chat_jid = m.l`,
+		m + `DELETE FROM wam_polls WHERE chat_jid IN (SELECT l FROM m)`,
+		m + `UPDATE OR REPLACE wam_reactions SET sender_jid = m.p FROM m WHERE wam_reactions.sender_jid = m.l`,
+		m + `UPDATE OR REPLACE wam_reactions SET chat_jid = m.p FROM m WHERE wam_reactions.chat_jid = m.l`,
 		m + `UPDATE wam_outgoing_actions SET chat_jid = m.p FROM m WHERE wam_outgoing_actions.chat_jid = m.l`,
 		m + `UPDATE wam_chats SET last_msg_at = c.last_msg_at, last_msg_text = c.last_msg_text, last_msg_from_me = c.last_msg_from_me
 FROM (SELECT m.p, c.* FROM wam_chats c JOIN m ON c.jid = m.l) c

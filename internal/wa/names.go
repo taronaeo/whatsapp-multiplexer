@@ -112,6 +112,9 @@ func (c *WamClient) WamNameChats(ctx context.Context, chats []*core.WamChat) {
 
 // WamNameMessages applies phone contact names to message senders.
 func (c *WamClient) WamNameMessages(ctx context.Context, msgs []*core.WamMessage) {
+	c.wamNameReactions(ctx, msgs)
+	c.wamNamePolls(ctx, msgs)
+	c.wamNameEvents(ctx, msgs)
 	for _, m := range msgs {
 		if strings.ContainsAny(m.Text+m.QuotedText, "@＠") {
 			m.Mentions = c.wamMentionsIn(ctx, m.Text, m.QuotedText)

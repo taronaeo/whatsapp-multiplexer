@@ -16,9 +16,20 @@
   import MapPin from '@lucide/svelte/icons/map-pin';
   import Contact from '@lucide/svelte/icons/contact';
   import X from '@lucide/svelte/icons/x';
+  import Download from '@lucide/svelte/icons/download';
+  import ChartBar from '@lucide/svelte/icons/chart-bar';
+  import Poll from './Poll.svelte';
+  import PollVotes from './PollVotes.svelte';
+  import PhoneMissed from '@lucide/svelte/icons/phone-missed';
+  import Forward from '@lucide/svelte/icons/forward';
+  import ChevronsRight from '@lucide/svelte/icons/chevrons-right';
+  import LocationCard from './LocationCard.svelte';
+  import ContactCards from './ContactCards.svelte';
+  import EventCard from './EventCard.svelte';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { wamFetchAttribution } from '$lib/api.js';
+  import { wamFetchAttribution, wamReactMessage } from '$lib/api.js';
   import { wamTime, wamSenderColor, wamSenderName, wamTextParts, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
   import { wamAlert } from '$lib/state.svelte.js';
   import { cn } from '$lib/utils.js';
@@ -36,6 +47,8 @@
     sticker: [Sticker, 'Sticker'],
     location: [MapPin, 'Location'],
     contact: [Contact, 'Contact'],
+    poll: [ChartBar, 'Poll'],
+    event: [CalendarDays, 'Event'],
   };
   const kind = $derived(kinds[m.kind]);
 
@@ -45,11 +58,60 @@
       ? `/api/chats/${encodeURIComponent(m.chat_jid)}/messages/${encodeURIComponent(m.id)}/media`
       : ''
   );
+  // Videos, voice notes and documents stream through the same endpoint on demand.
+  const fileUrl = $derived(
+    m.has_media && !deleted && ['video', 'audio', 'document'].includes(m.kind)
+      ? `/api/chats/${encodeURIComponent(m.chat_jid)}/messages/${encodeURIComponent(m.id)}/media`
+      : ''
+  );
+  // Long messages are cut like WhatsApp's, with "Read more" to expand.
+  const WAM_MAX_LINES = 20;
+  const WAM_MAX_CHARS = 1000;
+  let expanded = $state(false);
+  const longText = $derived.by(() => {
+    const t = m.text || '';
+    const lines = t.split('\n');
+    if (t.length <= WAM_MAX_CHARS + 100 && lines.length <= WAM_MAX_LINES + 3) return '';
+    let cut = lines.slice(0, WAM_MAX_LINES).join('\n');
+    if (cut.length > WAM_MAX_CHARS) {
+      cut = cut.slice(0, WAM_MAX_CHARS);
+      const sp = cut.lastIndexOf(' ');
+      if (sp > WAM_MAX_CHARS - 80) cut = cut.slice(0, sp);
+    }
+    return cut.trimEnd() + '…';
+  });
+  const shownText = $derived(longText && !expanded ? longText : m.text);
   let mediaFailed = $state(false);
   let viewing = $state(false); // full-size photo popup
   const showMedia = $derived(!!mediaUrl && !mediaFailed);
   // Like WhatsApp, a sticker floats without a bubble.
   const bare = $derived(showMedia && m.kind === 'sticker' && !m.quoted_id);
+  // Cards (photos, files, polls, events, contacts, places) span the bubble evenly;
+  // only plain text keeps room on the right for the touch-screen menu button.
+  const card = $derived(
+    !deleted &&
+      (showMedia ||
+        !!fileUrl ||
+        (m.kind === 'poll' && !!m.poll) ||
+        (m.kind === 'event' && !!m.event) ||
+        (m.kind === 'contact' && !!m.contacts?.length) ||
+        (m.kind === 'location' && !!m.location))
+  );
+
+  // Reactions: a pill under the bubble, like WhatsApp; the quick row in the menu toggles ours.
+  const WAM_QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+  const reactions = $derived(deleted ? [] : m.reactions || []);
+  const reactionTotal = $derived(reactions.reduce((n, r) => n + r.count, 0));
+  const reactionTitle = $derived(reactions.map((r) => `${r.emoji} ${r.senders.join(', ')}`).join('\n'));
+  const myReaction = $derived(reactions.find((r) => r.mine)?.emoji || '');
+
+  async function wamReact(emoji) {
+    try {
+      await wamReactMessage(m.chat_jid, m.id, emoji === myReaction ? '' : emoji);
+    } catch (e) {
+      wamAlert(e.message, 'error');
+    }
+  }
 
   async function wamInfo() {
     try {
@@ -62,17 +124,22 @@
   }
 </script>
 
-<div class={cn('flex', m.from_me ? 'justify-end' : 'justify-start', showSender && 'mt-2')}>
+<div class={cn('flex', m.from_me ? 'justify-end' : 'justify-start', showSender && 'mt-2', reactions.length && 'mb-3.5')}>
   <div
     class={cn(
       'group relative max-w-[85%] min-w-24 rounded-2xl text-[15px] leading-snug break-words md:max-w-[65%]',
-      bare ? 'pb-1' : 'px-3 pt-1.5 pb-2 shadow-xs [@media(hover:none)]:pr-9',
+      bare ? 'pb-1' : cn('px-3 pt-1.5 pb-2 shadow-xs', !card && '[@media(hover:none)]:pr-9'),
       bare ? '' : m.from_me ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md bg-bubble-in',
       showMedia && m.kind === 'image' && 'w-72 max-w-[85%]'
     )}
   >
     {#if showSender}
       <div class="mb-0.5 pr-6 text-sm font-semibold" style:color={wamSenderColor(m.sender_jid)}>{wamSenderName(m)}</div>
+    {/if}
+    {#if m.forwarded && !deleted}
+      <div class="mb-0.5 flex items-center gap-1 pr-6 text-xs text-muted-foreground italic">
+        {#if m.forwarded >= 5}<ChevronsRight class="size-3.5" />Forwarded many times{:else}<Forward class="size-3.5" />Forwarded{/if}
+      </div>
     {/if}
     {#if m.quoted_id && !deleted}
       <div class="mt-1 mb-1.5 line-clamp-3 rounded-lg border-l-4 border-primary bg-foreground/5 px-2.5 py-1.5 text-sm text-muted-foreground">
@@ -110,11 +177,42 @@
             onerror={() => (mediaFailed = true)}
           />
         </button>
+      {:else if fileUrl && m.kind === 'video'}
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video controls preload="none" src={fileUrl} class="-mx-1.5 mt-0.5 mb-1 block max-h-80 w-[calc(100%+0.75rem)] rounded-xl bg-black"></video>
+      {:else if fileUrl && m.kind === 'audio'}
+        <audio controls preload="none" src={fileUrl} class="my-1 h-10 w-64 max-w-full"></audio>
+      {:else if fileUrl && m.kind === 'document'}
+        <a
+          href={`${fileUrl}?download=1`}
+          download
+          class="-mx-1 mt-0.5 mb-1 flex items-center gap-3 rounded-xl bg-foreground/5 px-3 py-2.5 no-underline hover:bg-foreground/10"
+        >
+          <FileText class="size-8 shrink-0 text-muted-foreground" />
+          <span class="min-w-0 flex-1 text-sm">Document</span>
+          <Download class="size-4 shrink-0 text-muted-foreground" />
+        </a>
+      {:else if m.kind === 'poll'}
+        <Poll {m} />
+      {:else if m.kind === 'location' && m.location}
+        <LocationCard loc={m.location} />
+      {:else if m.kind === 'contact' && m.contacts?.length}
+        <ContactCards cards={m.contacts} />
+      {:else if m.kind === 'event' && m.event}
+        <EventCard {m} />
+      {:else if m.kind === 'call'}
+        <span class="flex items-center gap-2"><PhoneMissed class="size-4 shrink-0 text-destructive" />{m.text}</span>
       {:else if kind}
+        <!-- Media we can't show: say so on its own line, then the caption. -->
         {@const Icon = kind[0]}
-        <span class="mr-1 inline-flex items-center gap-1 align-[-2px] text-muted-foreground"><Icon class="size-4" />{m.text ? '' : kind[1]}</span>
+        <span class="mb-0.5 flex items-center gap-1.5 text-sm text-muted-foreground italic">
+          <Icon class="size-4 shrink-0" />
+          {['image', 'video', 'audio', 'document', 'sticker'].includes(m.kind)
+            ? `${kind[1]} can't be downloaded right now`
+            : kind[1]}
+        </span>
       {/if}
-      <span class="whitespace-pre-wrap">{#each wamTextParts(m.text, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}</span>
+      {#if !['poll', 'call'].includes(m.kind) && !(m.kind === 'event' && m.event) && !(m.kind === 'contact' && m.contacts?.length) && !(m.kind === 'location' && m.location)}<span class="whitespace-pre-wrap">{#each wamTextParts(shownText, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}</span>{#if longText && !expanded}<button type="button" class="ml-1 font-medium text-brand-text hover:underline" onclick={() => (expanded = true)}>Read more</button>{/if}{/if}
     {/if}
 
     <span
@@ -139,8 +237,14 @@
       {/if}
     </span>
 
+    {#if m.kind === 'poll' && m.poll && !deleted}
+      <div class="clear-both"></div>
+      <div class="-mx-3 mt-2.5 border-t border-foreground/10 px-3"><PollVotes {m} /></div>
+    {/if}
+
     {#if m.from_me && m.sent_by}
-      <div class="clear-both mt-1.5 truncate border-t border-foreground/10 pt-1 text-[11px] text-muted-foreground" title="Internal attribution, not visible on WhatsApp">
+      <div class="clear-both"></div>
+      <div class="mt-2.5 truncate border-t border-foreground/10 pt-1 text-[11px] text-muted-foreground" title="Internal attribution, not visible on WhatsApp">
         Sent by {m.sent_by}
       </div>
     {/if}
@@ -162,7 +266,17 @@
             </button>
           {/snippet}
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end" class="w-52">
+        <DropdownMenu.Content align="end" class="w-60">
+          <div class="flex justify-between px-1 pb-1" role="group" aria-label="React">
+            {#each WAM_QUICK_REACTIONS as emoji (emoji)}
+              <DropdownMenu.Item
+                class={cn('size-9 justify-center rounded-full p-0 text-xl', myReaction === emoji && 'bg-brand-soft')}
+                aria-label={myReaction === emoji ? `Remove ${emoji} reaction` : `React with ${emoji}`}
+                onSelect={() => wamReact(emoji)}>{emoji}</DropdownMenu.Item
+              >
+            {/each}
+          </div>
+          <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={() => onReply(m)}><Reply /> Reply</DropdownMenu.Item>
           {#if canEdit}<DropdownMenu.Item onSelect={() => onEdit(m)}><Pencil /> Edit</DropdownMenu.Item>{/if}
           <DropdownMenu.Item onSelect={wamInfo}><Info /> Message info</DropdownMenu.Item>
@@ -172,6 +286,22 @@
           {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
+    {/if}
+
+    {#if reactions.length}
+      <button
+        type="button"
+        class={cn(
+          'absolute -bottom-4 flex items-center gap-0.5 rounded-full border bg-background px-1.5 py-0.5 text-sm leading-none shadow-xs',
+          m.from_me ? 'right-2' : 'left-2'
+        )}
+        title={reactionTitle}
+        aria-label={`Reactions: ${reactionTitle.replaceAll('\n', '; ')}`}
+        onclick={() => wamAlert(reactionTitle)}
+      >
+        {#each reactions.slice(0, 3) as r (r.emoji)}<span>{r.emoji}</span>{/each}
+        {#if reactionTotal > 1}<span class="ml-0.5 text-xs text-muted-foreground tabular-nums">{reactionTotal}</span>{/if}
+      </button>
     {/if}
   </div>
 </div>

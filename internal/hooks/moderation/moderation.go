@@ -6,6 +6,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -43,12 +46,30 @@ func (h *WamModerationHook) wamOnFor(chatJID string, isGroup bool) bool {
 	return h.cfg.WamDefaultFor(isGroup)
 }
 
-// WamNewFromConfig builds the hook from config. It returns nil when moderation
-// is disabled or no checker is configured.
+// The hook makes itself known; admins switch it on and off in Settings → Hooks.
+// moderation.enabled in config.json is only the default until then.
+func init() {
+	hooks.WamRegister(hooks.WamHookInfo{
+		Name:        WamHookName,
+		Title:       "Moderation",
+		Description: "Checks messages in the chats you pick (shield button in the chat header) for harmful text and bad links, and deletes them.",
+		DefaultOn:   func(cfg *config.WamConfig) bool { return cfg.Moderation.Enabled },
+		Build: func(env hooks.WamHookEnv) (hooks.WamHook, error) {
+			h, err := WamNewFromConfig(env.Config.Moderation)
+			if err != nil {
+				return nil, err
+			}
+			if env.Store != nil {
+				h.WamWithChatSettings(env.Store.WamChatModeration)
+			}
+			return h, nil
+		},
+	})
+}
+
+// WamNewFromConfig builds the hook from config. It fails when no checker is
+// configured, saying what to set.
 func WamNewFromConfig(cfg config.WamModeration) (*WamModerationHook, error) {
-	if !cfg.Enabled {
-		return nil, nil
-	}
 	var chain mod.WamChain
 	if len(cfg.URLBlocklist) > 0 {
 		chain = append(chain, mod.WamURLList{Block: cfg.URLBlocklist, Allow: cfg.URLAllowlist})
@@ -74,9 +95,33 @@ func WamNewFromConfig(cfg config.WamModeration) (*WamModerationHook, error) {
 		chain = append(chain, g)
 	}
 	if len(chain) == 0 {
-		return nil, nil
+		if cfg.SafeBrowsingKeyEnv != "" {
+			return nil, fmt.Errorf("nothing to check with: %s is not set in the server's environment, and moderation.endpoint and moderation.url_blocklist are empty in config.json", cfg.SafeBrowsingKeyEnv)
+		}
+		return nil, errors.New("nothing to check with: set moderation.endpoint (the Granite Guardian server) or moderation.url_blocklist in config.json, then restart")
 	}
 	return WamNew(cfg, chain), nil
+}
+
+// WamCheck runs one harmless test message through every checker when the hook
+// is switched on, so an unreachable model server or a wrong model name shows
+// up in Settings straight away instead of on the first real message.
+func (h *WamModerationHook) WamCheck(ctx context.Context) error {
+	if _, err := h.moderator.WamAssess(ctx, "Good morning everyone", nil); err != nil {
+		where := h.cfg.Endpoint
+		if where == "" {
+			where = "the configured checker"
+		}
+		var opErr *net.OpError
+		if errors.As(err, &opErr) {
+			return fmt.Errorf("can't reach the model server at %s (%v). Check that it's running and moderation.endpoint is right", where, opErr.Err)
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("the model server at %s didn't answer in time. Check that it's running, or raise moderation.timeout_ms", where)
+		}
+		return fmt.Errorf("test check against %s failed: %w", where, err)
+	}
+	return nil
 }
 
 // WamNew builds the hook with an explicit moderator (used by tests and custom wiring).

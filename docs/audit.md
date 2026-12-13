@@ -17,9 +17,15 @@ Every action is written to `wam_audit_log`, an append-only table.
 | `auth.admin_denied` | email | path | Non-admin hit an admin endpoint |
 | `message.send` / `message.edit` / `message.revoke` / `message.react` | email or hook | `chat/msgid` | Payload SHA-256, length, quoted ID, original sender for revokes |
 | `message.<action>_failed` | email or hook | `chat/msgid` | WhatsApp error |
+| `message.vote` / `message.rsvp` | email | `chat/msgid` | Poll vote options; event response |
 | `chat.read` | email or hook | chat | Number of messages marked read |
+| `scheduled.created` / `scheduled.cancelled` | email | `chat/scheduled/<id>` | Send time and attachment; cancels record who scheduled it |
+| `scheduled.sent` / `scheduled.failed` | the email that scheduled it | `chat/scheduled/<id>` | Sent by the scheduler on their behalf; `msg_id` on success, the error on failure |
+| `call.rejected` / `call.reject_failed` | `hook:reject-calls` | caller or group JID | Call ID, video and group flags |
 | `wa.pairing_started`, `wa.pair_phone_requested`, `wa.paired`, `wa.pairing_ended`, `wa.logout`, `wa.logged_out` | admin email or system | JID | Linking lifecycle |
 | `hook.error` / `hook.timeout` / `hook.dropped` | hook | `chat/msgid` | |
+| `hook.enabled` / `hook.disabled` / `hook.enable_failed` | admin email | hook name | Settings → Hooks; failures include the error |
+| `hook.start_failed` | system | hook name | A hook that was on couldn't start when the server started |
 | `moderation.chat_enabled`, `moderation.chat_disabled` | admin email | chat JID | An admin switched AI moderation for a chat |
 | `moderation.flagged`, `moderation.revoked`, `moderation.flagged_no_admin`, `moderation.revoke_failed`, `moderation.error`, `moderation.review` | `hook:moderation` | `chat/msgid` | See [moderation.md](moderation.md) |
 | `contacts.imported` | admin email | | Created, updated and skipped counts |

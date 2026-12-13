@@ -7,7 +7,16 @@
   import { Button } from '$lib/components/ui/button/index.js';
   import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
   import { wamState, wamOpenChat, wamLoadOlder, wamAlert } from '$lib/state.svelte.js';
-  import { wamSendText, wamEditMessage, wamDeleteMessage, wamSetModeration } from '$lib/api.js';
+  import { wamSendText, wamSendFile, wamScheduleMessage, wamEditMessage, wamDeleteMessage, wamSetModeration } from '$lib/api.js';
+  import ScheduledBar from './ScheduledBar.svelte';
+  import PollDialog from './PollDialog.svelte';
+  import ChatInfo from './ChatInfo.svelte';
+  let infoOpen = $state(false);
+  import ContactShareDialog from './ContactShareDialog.svelte';
+  import EventDialog from './EventDialog.svelte';
+  let contactOpen = $state(false);
+  let eventOpen = $state(false);
+  let pollOpen = $state(false);
   import { cn } from '$lib/utils.js';
   import { wamChatTitle, wamContactFor, wamDayLabel, wamJidLabel, wamSenderName } from '$lib/format.js';
   import Avatar from './Avatar.svelte';
@@ -60,14 +69,19 @@
     }
   }
 
-  async function wamSubmit(text) {
+  async function wamSubmit(text, { file = null, sendAt = '' } = {}) {
     try {
       if (editing) {
         await wamEditMessage(jid, editing.id, text);
         editing = null;
+      } else if (sendAt) {
+        await wamScheduleMessage(jid, text, replyTo?.id, file, sendAt);
+        replyTo = null;
+        wamAlert(`Scheduled for ${new Date(sendAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`);
       } else {
         stickToBottom = true;
-        await wamSendText(jid, text, replyTo?.id);
+        if (file) await wamSendFile(jid, text, replyTo?.id, file);
+        else await wamSendText(jid, text, replyTo?.id);
         replyTo = null;
       }
       return true;
@@ -99,7 +113,7 @@
 
   async function wamToggleModeration() {
     if (!modActive) {
-      return wamAlert('AI moderation isn’t set up on this server yet (see "moderation" in config.json).', 'error');
+      return wamAlert('The Moderation hook is off. Turn it on in Settings → Hooks first.', 'error');
     }
     modSaving = true;
     try {
@@ -136,16 +150,24 @@
   }
 </script>
 
-<section class="flex h-full min-h-0 flex-col">
+<div class="relative flex h-full min-h-0">
+<section class="flex h-full min-h-0 min-w-0 flex-1 flex-col">
   <header class="flex shrink-0 items-center gap-2 border-b bg-background/95 px-2 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 backdrop-blur md:px-4">
     <Button variant="ghost" size="icon-lg" class="rounded-full md:hidden" aria-label="Back" onclick={() => (wamState.activeJid = null)}>
       <ArrowLeft class="size-5" />
     </Button>
-    <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} size="md" photo />
-    <div class="min-w-0 flex-1 pl-1">
-      <div class="truncate font-semibold">{wamChatTitle(chat)}</div>
-      <div class="truncate text-xs text-muted-foreground">{subtitle}</div>
-    </div>
+    <button
+      type="button"
+      class="-my-1 flex min-w-0 flex-1 items-center gap-2 rounded-xl py-1 pr-2 text-left hover:bg-muted/60"
+      aria-label={chat.is_group ? 'Group info' : 'Contact info'}
+      onclick={() => (infoOpen = true)}
+    >
+      <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} size="md" photo />
+      <div class="min-w-0 flex-1 pl-1">
+        <div class="truncate font-semibold">{wamChatTitle(chat)}</div>
+        <div class="truncate text-xs text-muted-foreground">{subtitle}</div>
+      </div>
+    </button>
     {#if isAdmin}
       <Button
         variant="ghost"
@@ -153,7 +175,7 @@
         class={cn('shrink-0 rounded-full', modActive && modOn ? 'bg-brand-soft text-brand-text hover:bg-brand-soft hover:text-brand-text dark:hover:bg-brand-soft' : 'text-muted-foreground')}
         aria-label={modOn && modActive ? 'AI moderation is on. Turn off' : 'Turn on AI moderation'}
         aria-pressed={modActive && modOn}
-        title={modActive ? (modOn ? 'AI moderation: on (click to turn off)' : 'AI moderation: off (click to turn on)') : 'AI moderation isn’t set up on this server'}
+        title={modActive ? (modOn ? 'AI moderation: on (click to turn off)' : 'AI moderation: off (click to turn on)') : 'The Moderation hook is off (Settings → Hooks)'}
         disabled={modSaving}
         onclick={wamToggleModeration}
       >
@@ -192,6 +214,7 @@
     {/each}
   </div>
 
+  <ScheduledBar {jid} />
   <Composer
     chatJid={jid}
     isGroup={!!chat?.is_group}
@@ -200,8 +223,18 @@
     disabled={wamState.waStatus?.state !== 'connected'}
     onCancel={() => { replyTo = null; editing = null; }}
     onSubmit={wamSubmit}
+    onPoll={() => (pollOpen = true)}
+    onContact={() => (contactOpen = true)}
+    onEvent={() => (eventOpen = true)}
   />
+  <PollDialog {jid} bind:open={pollOpen} />
+  <ContactShareDialog {jid} bind:open={contactOpen} />
+  <EventDialog {jid} bind:open={eventOpen} />
 </section>
+{#if infoOpen}
+  <ChatInfo {chat} {isAdmin} {modActive} {modOn} {modSaving} onToggleModeration={wamToggleModeration} onClose={() => (infoOpen = false)} />
+{/if}
+</div>
 
 <AlertDialog.Root open={!!pendingDelete} onOpenChange={(o) => !o && (pendingDelete = null)}>
   <AlertDialog.Content>
