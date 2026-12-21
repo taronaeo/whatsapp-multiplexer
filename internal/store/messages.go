@@ -55,9 +55,7 @@ func WamPreview(m *core.WamMessage) string {
 // It returns true if the message was newly inserted.
 func (s *WamStore) WamUpsertMessage(ctx context.Context, m *core.WamMessage) (bool, error) {
 	// Filled here so live updates carry the card details too.
-	if m.Kind == "document" {
-		m.Document = wamDocumentInfo(m.Media)
-	}
+	wamFillMedia(m, m.Media)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -185,7 +183,7 @@ FROM wam_chats c `+tail, args...)
 }
 
 const wamMessageCols = `m.chat_jid, m.id, m.sender_jid, m.sender_name, m.from_me, m.ts, m.kind, m.text, m.quoted_id, m.quoted_text,
-	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''), COALESCE(m.translation, ''), COALESCE(m.summary, ''), CASE WHEN m.kind = 'document' THEN m.media END,
+	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''), COALESCE(m.translation, ''), COALESCE(m.summary, ''), CASE WHEN m.kind IN ('document', 'audio') THEN m.media END,
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'send' ORDER BY o.id LIMIT 1), ''),
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), '')`
 
@@ -205,7 +203,7 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	m.Timestamp = wamFromMillis(ts)
 	m.EditedAt = wamNullTime(edited)
 	m.RevokedAt = wamNullTime(revoked)
-	m.Document = wamDocumentInfo(doc)
+	wamFillMedia(&m, doc)
 	return &m, nil
 }
 

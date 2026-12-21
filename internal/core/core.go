@@ -53,6 +53,7 @@ type WamMessage struct {
 	Mentions   []WamMention  `json:"mentions,omitempty"`
 	Reactions  []WamReaction `json:"reactions,omitempty"` // emoji reactions, grouped by emoji
 	Document   *WamDocument  `json:"document,omitempty"`  // for kind "document"
+	Audio      *WamAudio     `json:"audio,omitempty"`     // for kind "audio"
 	// Summary is an AI's one-sentence description of a document (summary hook).
 	Summary string `json:"summary,omitempty"`
 	// Translation is the English translation shown in the app (translate hook).
@@ -184,6 +185,13 @@ type WamScheduled struct {
 	FileMime   string    `json:"file_mime,omitempty"`
 	FileSize   int64     `json:"file_size,omitempty"`
 	CreatedSub string    `json:"-"`
+}
+
+// WamAudio is what an audio message's player shows.
+type WamAudio struct {
+	Seconds  uint32 `json:"seconds,omitempty"`
+	Waveform []int  `json:"waveform,omitempty"` // loudness over time, 0–100
+	Voice    bool   `json:"voice,omitempty"`    // recorded as a voice note
 }
 
 // WamList is a broadcast list: people who can be sent the same private message.

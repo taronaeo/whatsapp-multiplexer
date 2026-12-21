@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -274,7 +275,7 @@ func wamPublicMessage(m *core.WamMessage) *core.WamMessage {
 	if m.RevokedAt != nil {
 		c := *m
 		c.Text, c.QuotedText, c.Translation, c.Summary = "", "", "", ""
-		c.WamExtra, c.Poll, c.Document = core.WamExtra{}, nil, nil
+		c.WamExtra, c.Poll, c.Document, c.Audio = core.WamExtra{}, nil, nil, nil
 		return &c
 	}
 	return m
@@ -548,7 +549,8 @@ func (s *WamServer) wamMessageMedia(w http.ResponseWriter, r *http.Request, _ *a
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
-	w.Write(data)
+	// Answers Range requests, which browsers need to seek in audio and video.
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
 // wamPhoneContacts lists the contacts saved on the linked phone (read-only).

@@ -324,6 +324,15 @@ func TestWamAPIProfile(t *testing.T) {
 			t.Fatalf("media %s = %d, want %d", id, r.Code, want)
 		}
 	}
+	// Seeking in audio and video needs partial responses.
+	req := httptest.NewRequest("GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", nil)
+	req.AddCookie(&http.Cookie{Name: auth.WamSessionCookie, Value: "user"})
+	req.Header.Set("Range", "bytes=8-11")
+	part := httptest.NewRecorder()
+	h.ServeHTTP(part, req)
+	if part.Code != http.StatusPartialContent || part.Body.String() != "WEBP" {
+		t.Fatalf("range = %d %q", part.Code, part.Body)
+	}
 	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", "", "", false); r.Code != 401 {
 		t.Fatalf("unauthenticated media = %d", r.Code)
 	}

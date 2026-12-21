@@ -56,3 +56,12 @@ func TestWamDocumentInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestWamAudioInfo(t *testing.T) {
+	raw, _ := proto.Marshal(&waE2E.AudioMessage{Seconds: proto.Uint32(25), PTT: proto.Bool(true), Waveform: []byte{0, 50, 100}})
+	m := &core.WamMessage{Kind: "audio"}
+	wamFillMedia(m, raw)
+	if a := m.Audio; a == nil || a.Seconds != 25 || !a.Voice || len(a.Waveform) != 3 || a.Waveform[2] != 100 {
+		t.Fatalf("audio = %+v", a)
+	}
+}

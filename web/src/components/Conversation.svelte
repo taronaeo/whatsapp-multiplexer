@@ -5,7 +5,7 @@
   import Shield from '@lucide/svelte/icons/shield';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
-  import { wamState, wamOpenChat, wamLoadOlder, wamAlert } from '$lib/state.svelte.js';
+  import { wamState, wamOpenChat, wamLoadOlder, wamLoadPhoneContacts, wamAlert } from '$lib/state.svelte.js';
   import { wamSendText, wamSendFile, wamScheduleMessage, wamEditMessage, wamDeleteMessage, wamSetModeration } from '$lib/api.js';
   import ScheduledBar from './ScheduledBar.svelte';
   import PollDialog from './PollDialog.svelte';
@@ -40,6 +40,11 @@
     }
     const names = [...new Set(messages.filter((m) => !m.from_me).map(wamSenderName))];
     return names.length ? ['You', ...names].join(', ') : 'Group';
+  });
+
+  // Group senders are marked unsaved only if the phone doesn't know them either.
+  $effect(() => {
+    if (chat.is_group && !wamState.phoneContacts.length) wamLoadPhoneContacts().catch(() => {});
   });
 
   $effect(() => {

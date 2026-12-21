@@ -1,5 +1,6 @@
 <script>
   import DocumentCard from './DocumentCard.svelte';
+  import VoiceNote from './VoiceNote.svelte';
   import Languages from '@lucide/svelte/icons/languages';
   import Check from '@lucide/svelte/icons/check';
   import CheckCheck from '@lucide/svelte/icons/check-check';
@@ -31,8 +32,8 @@
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { wamFetchAttribution, wamReactMessage } from '$lib/api.js';
-  import { wamTime, wamSenderColor, wamSenderName, wamTextParts, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
-  import { wamAlert } from '$lib/state.svelte.js';
+  import { wamTime, wamSenderColor, wamSenderName, wamTextParts, wamJidLabel, wamPhoneLabel, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
+  import { wamAlert, wamState } from '$lib/state.svelte.js';
   import { cn } from '$lib/utils.js';
 
   let { m, showSender, onReply, onEdit, onDelete, canModerate } = $props();
@@ -52,6 +53,14 @@
     event: [CalendarDays, 'Event'],
   };
   const kind = $derived(kinds[m.kind]);
+
+  // Like WhatsApp, someone in neither address book shows "~ name" and their number.
+  const unsavedPhone = $derived.by(() => {
+    const [user, server] = (m.sender_jid || '').split('@');
+    if (!showSender || server !== 's.whatsapp.net') return '';
+    const saved = wamState.contactsByJid[m.sender_jid] || wamState.phoneContacts.some((c) => c.jid === m.sender_jid);
+    return saved ? '' : user.split(':')[0];
+  });
 
   // Stickers and photos are fetched through our server (never from WhatsApp's CDN directly).
   const mediaUrl = $derived(
@@ -136,7 +145,12 @@
     )}
   >
     {#if showSender}
-      <div class="mb-0.5 pr-6 text-sm font-semibold" style:color={wamSenderColor(m.sender_jid)}>{wamSenderName(m)}</div>
+      <div class={cn('mb-0.5 flex items-baseline justify-between gap-4 text-sm', card && '[@media(hover:none)]:pr-6')}>
+        <span class="min-w-0 truncate font-semibold" style:color={wamSenderColor(m.sender_jid)}>{unsavedPhone ? '~ ' : ''}{wamSenderName(m)}</span>
+        {#if unsavedPhone && wamSenderName(m) !== wamJidLabel(m.sender_jid)}
+          <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{wamPhoneLabel(unsavedPhone)}</span>
+        {/if}
+      </div>
     {/if}
     {#if m.forwarded && !deleted}
       <div class="mb-0.5 flex items-center gap-1 pr-6 text-xs text-muted-foreground italic">
@@ -183,7 +197,7 @@
         <!-- svelte-ignore a11y_media_has_caption -->
         <video controls preload="none" src={fileUrl} class="-mx-1.5 mt-0.5 mb-1 block max-h-80 w-[calc(100%+0.75rem)] rounded-xl bg-black"></video>
       {:else if fileUrl && m.kind === 'audio'}
-        <audio controls preload="none" src={fileUrl} class="my-1 h-10 w-64 max-w-full"></audio>
+        <VoiceNote {m} url={fileUrl} />
       {:else if m.kind === 'document'}
         <DocumentCard {m} url={fileUrl} />
       {:else if m.kind === 'poll'}
