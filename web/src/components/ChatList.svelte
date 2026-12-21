@@ -1,4 +1,5 @@
 <script>
+  import Pin from '@lucide/svelte/icons/pin';
   import Check from '@lucide/svelte/icons/check';
   import CheckCheck from '@lucide/svelte/icons/check-check';
   import Clock from '@lucide/svelte/icons/clock';
@@ -145,7 +146,12 @@
                     >{wamSenderName({ sender_jid: chat.last_msg_sender, sender_name: chat.last_msg_sender_name })}{": "}
                   </span>{/if}{chat.last_msg_text}
               </span>
-              {#if chat.unread}<Badge class="h-5 min-w-5 rounded-full px-1.5">{chat.unread}</Badge>{/if}
+              {#if chat.pinned || chat.unread}
+                <span class="flex shrink-0 items-center gap-1.5">
+                  {#if chat.pinned}<Pin class="size-4 rotate-45 text-muted-foreground" fill="currentColor" aria-label="Pinned" />{/if}
+                  {#if chat.unread}<Badge class="h-5 min-w-5 rounded-full px-1.5">{chat.unread}</Badge>{/if}
+                </span>
+              {/if}
             </div>
           </div>
         </button>

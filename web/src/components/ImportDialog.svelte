@@ -82,7 +82,8 @@
       <Dialog.Title>Import contacts</Dialog.Title>
       <Dialog.Description>
         Upload a CSV with a header row and the columns <strong>name</strong>, <strong>phone</strong> (with country code, like +65 9123 4567)
-        and optionally <strong>notes</strong>. Existing contacts with the same phone are updated.
+        and optionally <strong>list</strong> (the name of a broadcast list; separate several with ;) and <strong>notes</strong>.
+        Existing contacts with the same phone are updated.
       </Dialog.Description>
     </Dialog.Header>
 
@@ -127,7 +128,14 @@
             <Badge>{preview.created} new</Badge>
             <Badge variant="secondary">{preview.updated} updated</Badge>
             {#if preview.skipped.length}<Badge variant="destructive">{preview.skipped.length} skipped</Badge>{/if}
+            {#if preview.list_added}<Badge variant="secondary">{preview.list_added} added to lists</Badge>{/if}
           </div>
+          {#if preview.list_missing?.length}
+            <p class="text-xs text-warning">No broadcast list called {preview.list_missing.join(', ')}. Those contacts are imported without it; create the list first and import again to add them.</p>
+          {/if}
+          {#if preview.list_full?.length}
+            <p class="text-xs text-warning">{preview.list_full.join(', ')} is full (256 people), so some contacts are not added.</p>
+          {/if}
           {#if preview.preview?.length}
             <ul class="divide-y text-sm">
               {#each preview.preview as c (c.jid)}

@@ -22,6 +22,17 @@ func (c *WamClient) wamHandleEvent(raw any) {
 		go c.wamHandleHistorySync(evt) // can be large; don't block the event loop
 	case *events.Contact, *events.PushName, *events.BusinessName, *events.AppStateSyncComplete:
 		c.wamNamesChanged() // the phone's address book or someone's WhatsApp name changed
+		if _, ok := evt.(*events.AppStateSyncComplete); ok {
+			go c.wamSyncPins()
+		}
+	case *events.Pin:
+		// The setting is already stored, under whichever address WhatsApp used.
+		chat := c.wamNormalizeChat(ctx, types.MessageSource{Chat: evt.JID, IsGroup: evt.JID.Server == types.GroupServer}).String()
+		if did, err := c.store.WamSetPinned(ctx, chat, evt.Action.GetPinned()); err != nil {
+			c.log.Warn("save pinned chat", "chat", chat, "err", err)
+		} else if did {
+			c.wamPublishChat(ctx, chat)
+		}
 	case *events.Receipt:
 		c.wamHandleReceipt(ctx, evt)
 	case *events.MediaRetry:
@@ -41,6 +52,7 @@ func (c *WamClient) wamHandleEvent(raw any) {
 		go func() {
 			c.wamSyncGroups()
 			c.wamMergeLIDs()
+			c.wamSyncPins()
 		}()
 	case *events.Disconnected:
 		if c.WamStatus().State == WamStateConnected {
@@ -354,6 +366,7 @@ func (c *WamClient) wamHandleHistorySync(evt *events.HistorySync) {
 	if c.wamMergeLIDs() {
 		count++ // make sure clients reload
 	}
+	c.wamSyncPins() // chats from the history may already be pinned
 	if count > 0 {
 		c.log.Info("history sync stored", "messages", count, "type", evt.Data.GetSyncType().String())
 		c.sink.WamPublish(core.WamEvent{Type: core.WamEvtChatsResync})

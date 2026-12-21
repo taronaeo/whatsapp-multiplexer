@@ -177,3 +177,64 @@
 @utility pb-tabbar {
 	padding-bottom: calc(max(env(safe-area-inset-bottom), 0.75rem) + 6.5rem);
 }
+
+/* Toasts are a small frosted pill with a coloured icon, like WhatsApp's "Message copied". */
+.toaster [data-sonner-toast].cn-toast {
+	left: 0;
+	right: 0;
+	width: fit-content;
+	max-width: 100%;
+	margin-inline: auto;
+	gap: 0.625rem;
+	padding: 0.75rem 1.5rem;
+	border-radius: 1.75rem;
+	border: 1px solid var(--color-border);
+	background: color-mix(in oklab, var(--color-popover) 85%, transparent);
+	color: var(--color-popover-foreground);
+	backdrop-filter: blur(16px);
+	font-size: 0.9375rem;
+	font-weight: 600;
+	white-space: pre-line;
+	cursor: grab;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.toaster .cn-toast [data-icon],
+.toaster .cn-toast [data-icon] svg {
+	width: 1.375rem;
+	height: 1.375rem;
+}
+.toaster .cn-toast[data-type='success'] [data-icon] { color: #22c55e; }
+.toaster .cn-toast[data-type='info'] [data-icon] { color: #38bdf8; }
+.toaster .cn-toast[data-type='warning'] [data-icon] { color: #f59e0b; }
+.toaster .cn-toast[data-type='error'] [data-icon] { color: #ef4444; }
+
+/* On narrow screens the library sets the list to the full width and also
+   offsets it from the left, which pushes every toast off centre. */
+@media (max-width: 600px) {
+	.toaster[data-sonner-toaster] {
+		width: auto;
+	}
+}
+
+/* Like WhatsApp, the last bubble of a run from one person gets a tail. */
+.wam-tail-out::after,
+.wam-tail-in::after {
+	content: '';
+	position: absolute;
+	bottom: 0;
+	/* The straight edge cuts inside the bubble's 18px rounded corner, so no gap
+	   shows between the two. */
+	width: 24px;
+	height: 18px;
+	clip-path: path('M0 18 L18 0 C18 9 20 15 24 18 Z');
+}
+.wam-tail-out::after {
+	right: -6px;
+	background: var(--bubble-out);
+}
+.wam-tail-in::after {
+	left: -6px;
+	background: var(--bubble-in);
+	transform: scaleX(-1);
+}

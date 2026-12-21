@@ -23,7 +23,7 @@ export const wamState = $state({
 });
 
 function wamSortChats() {
-  wamState.chats.sort((a, b) => new Date(b.last_msg_at) - new Date(a.last_msg_at));
+  wamState.chats.sort((a, b) => !!b.pinned - !!a.pinned || new Date(b.last_msg_at) - new Date(a.last_msg_at));
 }
 
 export function wamUpsertChat(chat) {
@@ -106,11 +106,24 @@ export function wamAddMessage(m) {
   if (m.chat_jid === wamState.activeJid && !m.from_me && document.hasFocus()) wamMarkActiveRead();
 }
 
-// wamAlert shows a toast. kind: info | error | warn
+// wamAlert shows a toast. kind: info (something done) | note | error | warn
+// We time toasts out ourselves: the library pauses its timer while the toast is
+// hovered, which on a touch screen lasts until you tap somewhere else.
+const wamToastTimers = new Map();
+const WAM_TOAST_MS = 2000;
+const wamToastKinds = { info: 'success', note: 'info', warn: 'warning', error: 'error' };
 export function wamAlert(text, kind = 'info') {
-  if (kind === 'error') toast.error(text, { duration: 10000 });
-  else if (kind === 'warn') toast.warning(text, { duration: 10000 });
-  else toast(text);
+  const type = wamToastKinds[kind];
+  // The text is the id, so a repeating message does not pile up.
+  toast[type](text, { id: text, duration: Infinity });
+  clearTimeout(wamToastTimers.get(text));
+  wamToastTimers.set(
+    text,
+    setTimeout(() => {
+      toast.dismiss(text);
+      wamToastTimers.delete(text);
+    }, WAM_TOAST_MS)
+  );
 }
 
 // wamApplyEvent reduces one WebSocket event into state.

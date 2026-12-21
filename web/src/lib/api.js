@@ -31,6 +31,9 @@ const enc = encodeURIComponent;
 export const wamFetchPublicConfig = () => wamApi('/api/config/public');
 export const wamFetchMe = () => wamApi('/api/me');
 export const wamLogout = () => wamApi('/auth/logout', { method: 'POST' });
+export const wamFetchPushKey = () => wamApi('/api/push');
+export const wamSavePush = (sub) => wamApi('/api/push', { method: 'POST', body: sub });
+export const wamDeletePush = (endpoint) => wamApi('/api/push', { method: 'DELETE', body: { endpoint } });
 export const wamFetchChats = () => wamApi('/api/chats');
 export const wamFetchMessages = (jid, before) =>
   wamApi(`/api/chats/${enc(jid)}/messages?limit=50${before ? `&before=${before}` : ''}`);

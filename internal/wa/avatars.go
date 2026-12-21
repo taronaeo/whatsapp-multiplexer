@@ -119,6 +119,33 @@ func (c *WamClient) WamChatPhoto(ctx context.Context, chat string) ([]byte, erro
 	return photo, nil
 }
 
+// WamChatPhotoFull returns the full-size picture for viewing. It is fetched when
+// asked for and not kept; if that is not possible, the thumbnail is returned.
+func (c *WamClient) WamChatPhotoFull(ctx context.Context, chat string) ([]byte, error) {
+	thumb, err := c.WamChatPhoto(ctx, chat) // also checks the JID
+	if err != nil || c.WamStatus().State != WamStateConnected {
+		return thumb, err
+	}
+	jid, err := types.ParseJID(chat)
+	if err != nil {
+		return nil, WamErrNoPhoto
+	}
+	select {
+	case c.avatars.sem <- struct{}{}:
+		defer func() { <-c.avatars.sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	pic, err := c.wamClient().GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{})
+	if err != nil || pic == nil {
+		return thumb, nil
+	}
+	if full, err := wamDownloadPhoto(ctx, pic.URL); err == nil {
+		return full, nil
+	}
+	return thumb, nil
+}
+
 func wamPhotoOf(a *wamstore.WamAvatar) ([]byte, error) {
 	if a == nil || len(a.Photo) == 0 {
 		return nil, WamErrNoPhoto

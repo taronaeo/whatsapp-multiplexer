@@ -232,6 +232,11 @@ CREATE TABLE wam_poll_votes (
 	// v14: broadcast lists (members is a JSON array of JIDs).
 	`CREATE TABLE wam_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, members TEXT NOT NULL,
 		updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL);`,
+	// v15: Web Push. A subscription lives only as long as the session that made it.
+	`CREATE TABLE wam_push_key (id INTEGER PRIMARY KEY CHECK (id = 1), private_key TEXT NOT NULL);
+	CREATE TABLE wam_push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, email TEXT NOT NULL, session_hash TEXT NOT NULL);`,
+	// v16: chats pinned on the phone.
+	`ALTER TABLE wam_chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

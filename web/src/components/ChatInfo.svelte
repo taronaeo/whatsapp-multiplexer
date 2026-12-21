@@ -16,6 +16,7 @@
   import Paperclip from '@lucide/svelte/icons/paperclip';
   import CircleUser from '@lucide/svelte/icons/circle-user';
   import Avatar from './Avatar.svelte';
+  import PhotoViewer from './PhotoViewer.svelte';
   import ContactDialog from './ContactDialog.svelte';
   import { Button } from '$lib/components/ui/button/index.js';
   import { wamFetchChatInfo, wamFetchChatMedia, wamSearchChat, wamFetchScheduled, wamCancelScheduled } from '$lib/api.js';
@@ -124,6 +125,8 @@
   const row = 'flex w-full items-center gap-4 px-5 py-3.5 text-left';
   const glass =
     'rounded-full border border-foreground/10 bg-background/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-xl backdrop-saturate-150';
+  let viewingPhoto = $state(false);
+  let viewing = $state(null); // shared photo open full screen
 </script>
 
 <aside class="absolute inset-0 z-30 flex flex-col bg-background md:relative md:inset-auto md:w-96 md:shrink-0 md:border-l" aria-label={chat.is_group ? 'Group info' : 'Contact info'}>
@@ -151,7 +154,10 @@
       {#if page === 'main'}
         <div class="grid gap-4">
           <section class="flex flex-col items-center pt-2 text-center">
-            <Avatar {jid} name={title} group={chat.is_group} photo class="size-36 [&_[data-slot=avatar-fallback]]:text-4xl" />
+            <!-- The avatar has no <img> when there is no photo to enlarge. -->
+            <button type="button" class="cursor-zoom-in rounded-full" aria-label="View photo" onclick={(e) => e.currentTarget.querySelector('img') && (viewingPhoto = true)}>
+              <Avatar {jid} name={title} group={chat.is_group} photo class="size-36 [&_[data-slot=avatar-fallback]]:text-4xl" />
+            </button>
             <h3 class="mt-4 text-2xl font-bold break-words">{title}</h3>
             {#if chat.is_group}
               <p class="text-muted-foreground">Group{info?.size ? ` · ${info.size} members` : ''}</p>
@@ -276,12 +282,22 @@
           {#if !items.length}
             <p class="py-8 text-center text-sm text-muted-foreground">Nothing shared yet.</p>
           {:else if tab === 'media'}
-            <div class="grid grid-cols-3 gap-1">
+            <div class="grid grid-cols-4 gap-1">
               {#each items as m (m.id)}
-                <a href={mediaUrl(m)} target="_blank" rel="noopener" class="relative block aspect-square overflow-hidden rounded-md bg-muted">
+                <!-- Photos open in the viewer, like in the chat; videos play in a new tab. -->
+                <svelte:element
+                  this={m.kind === 'image' && m.has_media ? 'button' : 'a'}
+                  type={m.kind === 'image' && m.has_media ? 'button' : undefined}
+                  href={m.kind === 'image' && m.has_media ? undefined : mediaUrl(m)}
+                  target={m.kind === 'image' && m.has_media ? undefined : '_blank'}
+                  rel="noopener"
+                  aria-label={m.kind === 'image' ? 'View photo' : 'Play video'}
+                  onclick={m.kind === 'image' && m.has_media ? () => (viewing = m) : undefined}
+                  class="relative block aspect-square overflow-hidden rounded-md bg-muted"
+                >
                   {#if m.kind === 'image' && m.has_media}<img src={mediaUrl(m)} alt="" loading="lazy" class="size-full object-cover" onerror={(e) => (e.currentTarget.style.display = 'none')} />{/if}
                   {#if m.kind === 'video'}<span class="absolute inset-0 grid place-items-center text-xs text-muted-foreground">Video</span>{/if}
-                </a>
+                </svelte:element>
               {/each}
             </div>
           {:else if tab === 'docs'}
@@ -348,4 +364,15 @@
 
 {#if isAdmin}
   <ContactDialog bind:open={contactOpen} {contact} prefill={contact ? null : { phone: info?.phone || '', name: title.replace(/^~ /, '').replace(/^\+.*/, '') }} />
+{/if}
+
+<PhotoViewer bind:open={viewingPhoto} src="/api/chats/{encodeURIComponent(jid)}/photo?full=1" {title} />
+{#if viewing}
+  <PhotoViewer
+    bind:open={() => true, (open) => !open && (viewing = null)}
+    src={mediaUrl(viewing)}
+    title={viewing.from_me ? 'You' : wamSenderName(viewing)}
+    subtitle={new Date(viewing.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+    caption={viewing.text}
+  />
 {/if}

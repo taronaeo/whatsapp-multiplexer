@@ -52,14 +52,13 @@
 </script>
 
 <Dialog.Root open={!!list} onOpenChange={(o) => !o && (list = null)}>
-  <Dialog.Content>
+  <Dialog.Content aria-describedby={undefined}>
     <Dialog.Header>
       <Dialog.Title>Message {list?.name}</Dialog.Title>
-      <Dialog.Description>Sent privately to {people}, a few seconds apart.</Dialog.Description>
     </Dialog.Header>
-    <!-- shadcn-svelte's avatar group, greyscale as in its example. -->
+    <!-- shadcn-svelte's avatar group. -->
     <div class="min-w-0" bind:clientWidth={width}>
-      <AvatarUI.Group class="*:data-[slot=avatar]:ring-popover *:data-[slot=avatar]:grayscale" role="img" aria-label="Recipients: {people}">
+      <AvatarUI.Group class="*:data-[slot=avatar]:ring-popover" role="img" aria-label="Recipients: {people}">
         {#each shown as jid (jid)}
           <Avatar {jid} name={nameOf(jid)} size="md" photo class="bg-popover" />
         {/each}

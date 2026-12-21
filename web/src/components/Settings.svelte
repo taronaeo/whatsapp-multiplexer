@@ -8,6 +8,8 @@
   import Smartphone from '@lucide/svelte/icons/smartphone';
   import AccessList from './AccessList.svelte';
   import HookList from './HookList.svelte';
+  import Bell from '@lucide/svelte/icons/bell';
+  import { wamPushSupported, wamPushIsOn, wamPushEnable, wamPushDisable } from '$lib/push.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { Label } from '$lib/components/ui/label/index.js';
@@ -47,6 +49,26 @@
   });
 
   onMount(() => wamLoadProfile().catch(() => {}));
+
+  let pushOn = $state(false);
+  let pushBusy = $state(false);
+  const pushSupported = wamPushSupported();
+  onMount(() => {
+    wamPushIsOn().then((on) => (pushOn = on)).catch(() => {});
+  });
+
+  async function wamTogglePush(on) {
+    pushBusy = true;
+    try {
+      await (on ? wamPushEnable() : wamPushDisable());
+      wamAlert(`Notifications are ${on ? 'on' : 'off'} for this device`);
+    } catch (e) {
+      wamAlert(e.message, 'error');
+    } finally {
+      pushOn = await wamPushIsOn().catch(() => false);
+      pushBusy = false;
+    }
+  }
 
   async function wamRun(fn) {
     busy = true;
@@ -165,6 +187,32 @@
           {#if !isAdmin}
             <p class="flex items-center gap-1.5 px-5 text-xs text-muted-foreground"><Lock class="size-3" /> Only admins can link or unlink WhatsApp.</p>
           {/if}
+        </div>
+
+        <div class="flex items-center gap-4 rounded-2xl bg-muted/60 px-5 py-3.5">
+          <Bell class="size-5 shrink-0" />
+          <div class="min-w-0 flex-1">
+            <div>Notifications</div>
+            <div class="text-xs text-muted-foreground">
+              {pushSupported
+                ? 'New messages notify this device, with the sender and a preview.'
+                : 'Not available here. On iPhone, add the app to your Home Screen (Share → Add to Home Screen) and open it from there.'}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pushOn}
+            aria-label="Notifications"
+            disabled={!pushSupported || pushBusy}
+            onclick={() => wamTogglePush(!pushOn)}
+            class={cn(
+              'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-60',
+              pushOn ? 'bg-primary' : 'bg-foreground/20'
+            )}
+          >
+            <span class={cn('size-5 rounded-full bg-background shadow transition-transform', pushOn ? 'translate-x-5.5' : 'translate-x-0.5')}></span>
+          </button>
         </div>
 
         {#if isAdmin}

@@ -53,3 +53,30 @@ self.addEventListener('fetch', (e) => {
     );
   }
 });
+
+// Notifications for new messages. Every push must show one: iOS drops the
+// subscription otherwise.
+self.addEventListener('push', (e) => {
+  const data = e.data?.json() || {};
+  e.waitUntil(
+    self.registration.showNotification(data.title || 'New message', {
+      body: data.body || '',
+      icon: '/icons/icon-192.png',
+      tag: data.chat, // one notification per chat
+      renotify: !!data.chat,
+      data: { chat: data.chat },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const chat = e.notification.data?.chat;
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      if (!wins.length) return self.clients.openWindow(chat ? `/?chat=${encodeURIComponent(chat)}` : '/');
+      wins[0].postMessage({ type: 'wam-open-chat', chat });
+      return wins[0].focus();
+    })
+  );
+});
