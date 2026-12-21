@@ -570,4 +570,13 @@ func TestWamChatInfoAndMedia(t *testing.T) {
 			t.Fatalf("%s = %d %s", k, r.Code, r.Body.String())
 		}
 	}
+
+	const chat = "/api/chats/6590000001@s.whatsapp.net"
+	wamDo(h, "POST", chat+"/messages", "user", `{"text":"Roster for 100% attendance"}`, true)
+	for q, want := range map[string]bool{"roster": true, "100%25": true, "nothing": false, "1_0": false, "": false} {
+		r := wamDo(h, "GET", chat+"/search?q="+q, "user", "", false)
+		if r.Code != 200 || strings.Contains(r.Body.String(), "attendance") != want {
+			t.Fatalf("search %q = %d %s", q, r.Code, r.Body.String())
+		}
+	}
 }

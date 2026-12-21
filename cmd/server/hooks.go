@@ -6,4 +6,6 @@ package main
 import (
 	_ "github.com/taronaeo/whatsapp-multiplexer/internal/hooks/moderation"
 	_ "github.com/taronaeo/whatsapp-multiplexer/internal/hooks/rejectcalls"
+	_ "github.com/taronaeo/whatsapp-multiplexer/internal/hooks/summary"
+	_ "github.com/taronaeo/whatsapp-multiplexer/internal/hooks/translate"
 )

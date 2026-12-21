@@ -1,5 +1,9 @@
 .PHONY: build web server test dev run clean
 
+CONFIG ?= config.json
+DEV_PORT ?= 8080
+API_PORT ?= 8081
+
 build: web server
 
 web:
@@ -18,9 +22,14 @@ test:
 run: build
 	./bin/whatsapp-multiplexer -config config.json
 
-# Frontend hot reload on :5173, proxied to the Go server on :8080 (run `make run` in another terminal).
+# Go server and frontend hot reload in one command: open http://localhost:8080.
+# Vite serves the page there and proxies to the Go server on :8081, so sign-in
+# (server.public_url) works unchanged. Stop `make run` first; Ctrl-C stops both.
 dev:
-	cd web && npm run dev
+	@test -d web/node_modules || (cd web && npm ci)
+	@trap 'kill 0' INT TERM EXIT; \
+	WAM_LISTEN=127.0.0.1:$(API_PORT) go run ./cmd/server -config $(CONFIG) & \
+	cd web && WAM_BACKEND=http://127.0.0.1:$(API_PORT) npm run dev -- --port $(DEV_PORT) --strictPort
 
 clean:
 	rm -rf bin web/dist/assets web/dist/index.html

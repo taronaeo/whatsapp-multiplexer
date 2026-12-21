@@ -37,7 +37,7 @@ func TestWamAttachmentTypes(t *testing.T) {
 	if wamAttachmentKind("audio/ogg", true) != "document" || wamAttachmentKind("audio/ogg", false) != "audio" {
 		t.Error("audio with a caption must go as a document")
 	}
-	thumb, w, h := wamThumbnail(pngData)
+	thumb, w, h := wamThumbnail(pngData, 72)
 	if len(thumb) == 0 || w != 300 || h != 150 {
 		t.Fatalf("thumbnail %d bytes, %dx%d", len(thumb), w, h)
 	}

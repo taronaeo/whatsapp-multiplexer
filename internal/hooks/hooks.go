@@ -39,6 +39,11 @@ type WamActions interface {
 	WamIsGroupAdmin(ctx context.Context, chat string) (bool, error)
 }
 
+// WamAttachments is implemented by actions that can fetch a message's file.
+type WamAttachments interface {
+	WamMedia(ctx context.Context, chat, id string) (data []byte, mime, name string, err error)
+}
+
 // WamCtx is passed to WamHookMessage. It embeds context.Context (deadline/cancel)
 // and exposes actions scoped to the message being handled.
 type WamCtx struct {
@@ -108,6 +113,20 @@ func (c *WamCtx) WamNotifyStaff(text string) {
 	c.sink.WamPublish(core.WamEvent{Type: core.WamEvtAlert, Data: map[string]any{
 		"hook": c.hook, "chat_jid": c.msg.ChatJID, "id": c.msg.ID, "text": text,
 	}})
+}
+
+// WamAttachment downloads the current message's file.
+func (c *WamCtx) WamAttachment() (data []byte, mime, name string, err error) {
+	a, ok := c.actions.(WamAttachments)
+	if !ok {
+		return nil, "", "", errors.New("attachments are not available")
+	}
+	return a.WamMedia(c, c.msg.ChatJID, c.msg.ID)
+}
+
+// WamPublish sends a live update to every signed-in user.
+func (c *WamCtx) WamPublish(event string, data any) {
+	c.sink.WamPublish(core.WamEvent{Type: event, Data: data})
 }
 
 // WamLogger returns a logger tagged with the hook name.

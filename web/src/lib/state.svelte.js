@@ -1,6 +1,6 @@
 // Global app state (Svelte 5 runes) and the reducers that apply server events to it.
 import { toast } from 'svelte-sonner';
-import { wamFetchChats, wamFetchContacts, wamFetchPhoneContacts, wamFetchMessages, wamFetchWAProfile, wamMarkRead } from './api.js';
+import { wamFetchChats, wamFetchContacts, wamFetchLists, wamFetchPhoneContacts, wamFetchMessages, wamFetchWAProfile, wamMarkRead } from './api.js';
 
 export const wamState = $state({
   hooksVersion: 0, // bumped when an admin switches a hook
@@ -8,6 +8,7 @@ export const wamState = $state({
   me: null,
   config: null,
   chats: [],
+  lists: [],
   contacts: [], // organisation address book, sorted by name
   contactsByJid: {}, // jid -> contact
   phoneContacts: [], // saved in the linked phone's address book (read-only)
@@ -43,6 +44,10 @@ export async function wamLoadProfile() {
 
 export async function wamLoadPhoneContacts() {
   wamState.phoneContacts = await wamFetchPhoneContacts();
+}
+
+export async function wamLoadLists() {
+  wamState.lists = await wamFetchLists();
 }
 
 export async function wamLoadContacts() {
@@ -124,6 +129,16 @@ export function wamApplyEvent(evt) {
       if (m) m.event = d.event;
       break;
     }
+    case 'translation.updated': {
+      const m = wamFindMsg(d.chat_jid, d.id);
+      if (m) m.translation = d.translation;
+      break;
+    }
+    case 'summary.updated': {
+      const m = wamFindMsg(d.chat_jid, d.id);
+      if (m) m.summary = d.summary;
+      break;
+    }
     case 'poll.updated': {
       const m = wamFindMsg(d.chat_jid, d.id);
       if (m) m.poll = d.poll;
@@ -151,6 +166,10 @@ export function wamApplyEvent(evt) {
         const m = wamFindMsg(d.chat_jid, id);
         if (m) m.status = d.status;
       }
+      {
+        const chat = wamState.chats.find((c) => c.jid === d.chat_jid);
+        if (chat?.last_msg_id && d.ids.includes(chat.last_msg_id)) chat.last_msg_status = d.status;
+      }
       break;
     case 'chat.updated':
       wamUpsertChat(d);
@@ -171,6 +190,9 @@ export function wamApplyEvent(evt) {
       if (changed) wamLoadProfile().catch(() => {});
       break;
     }
+    case 'lists.updated':
+      wamLoadLists().catch(() => {});
+      break;
     case 'contacts.updated':
       wamLoadContacts().catch(() => {});
       break;

@@ -120,6 +120,7 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("GET /api/calls", s.wamUser(s.wamListCalls))
 	mux.Handle("GET /api/chats/{jid}/info", s.wamUser(s.wamChatInfo))
 	mux.Handle("GET /api/chats/{jid}/media", s.wamUser(s.wamChatMedia))
+	mux.Handle("GET /api/chats/{jid}/search", s.wamUser(s.wamSearchChat))
 	mux.Handle("POST /api/chats/{jid}/messages/{id}/rsvp", s.wamUser(s.wamRespondEvent))
 	mux.Handle("POST /api/chats/{jid}/contact-cards", s.wamUser(s.wamSendContact))
 	mux.Handle("POST /api/chats/{jid}/scheduled", s.wamUser(s.wamSchedule))
@@ -134,6 +135,11 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("GET /api/chats/{jid}/messages/{id}/media", s.wamUser(s.wamMessageMedia))
 
 	mux.Handle("GET /api/contacts", s.wamUser(s.wamListContacts))
+	mux.Handle("GET /api/lists", s.wamUser(s.wamListLists))
+	mux.Handle("POST /api/lists", s.wamAdmin(s.wamSaveList))
+	mux.Handle("PUT /api/lists/{id}", s.wamAdmin(s.wamSaveList))
+	mux.Handle("DELETE /api/lists/{id}", s.wamAdmin(s.wamDeleteList))
+	mux.Handle("POST /api/lists/{id}/send", s.wamUser(s.wamSendList))
 	mux.Handle("GET /api/wa/contacts", s.wamUser(s.wamPhoneContacts))
 	mux.Handle("GET /api/chats/{jid}/participants", s.wamUser(s.wamParticipants))
 	mux.Handle("PUT /api/chats/{jid}/moderation", s.wamAdmin(s.wamSetModeration))
@@ -267,8 +273,8 @@ func (s *WamServer) wamActionError(w http.ResponseWriter, err error) {
 func wamPublicMessage(m *core.WamMessage) *core.WamMessage {
 	if m.RevokedAt != nil {
 		c := *m
-		c.Text, c.QuotedText = "", ""
-		c.WamExtra, c.Poll = core.WamExtra{}, nil
+		c.Text, c.QuotedText, c.Translation, c.Summary = "", "", "", ""
+		c.WamExtra, c.Poll, c.Document = core.WamExtra{}, nil, nil
 		return &c
 	}
 	return m
@@ -613,6 +619,21 @@ func (s *WamServer) wamChatMedia(w http.ResponseWriter, r *http.Request, _ *auth
 	s.wa.WamNameMessages(r.Context(), msgs)
 	if msgs == nil {
 		msgs = []*core.WamMessage{}
+	}
+	wamJSON(w, http.StatusOK, msgs)
+}
+
+func (s *WamServer) wamSearchChat(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	msgs := []*core.WamMessage{}
+	if q != "" {
+		found, err := s.store.WamSearchMessages(r.Context(), wamChatParam(r), q, 50)
+		if err != nil {
+			wamError(w, http.StatusInternalServerError, "search failed")
+			return
+		}
+		s.wa.WamNameMessages(r.Context(), found)
+		msgs = append(msgs, found...)
 	}
 	wamJSON(w, http.StatusOK, msgs)
 }

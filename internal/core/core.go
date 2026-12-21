@@ -52,8 +52,13 @@ type WamMessage struct {
 	Media      []byte        `json:"-"`                    // serialized WhatsApp media message (download keys)
 	Mentions   []WamMention  `json:"mentions,omitempty"`
 	Reactions  []WamReaction `json:"reactions,omitempty"` // emoji reactions, grouped by emoji
-	Poll       *WamPoll      `json:"poll,omitempty"`      // for kind "poll"; Text is the question   // @mentions in Text/QuotedText, resolved for display
-	WamExtra                 // location, contact cards or event details, by kind
+	Document   *WamDocument  `json:"document,omitempty"`  // for kind "document"
+	// Summary is an AI's one-sentence description of a document (summary hook).
+	Summary string `json:"summary,omitempty"`
+	// Translation is the English translation shown in the app (translate hook).
+	Translation string   `json:"translation,omitempty"`
+	Poll        *WamPoll `json:"poll,omitempty"` // for kind "poll"; Text is the question   // @mentions in Text/QuotedText, resolved for display
+	WamExtra             // location, contact cards or event details, by kind
 }
 
 // WamMention resolves an "@<number>" token in message text to a person.
@@ -82,7 +87,11 @@ type WamChat struct {
 	LastMsgFromMe bool      `json:"last_msg_from_me"`
 	// For groups, who sent the last message (when it wasn't us), so the list
 	// can show "Mike: ..." like WhatsApp.
-	LastMsgSender     string `json:"last_msg_sender,omitempty"`
+	LastMsgSender string `json:"last_msg_sender,omitempty"`
+	// For 1:1 chats, the last message's ID and delivery status when we sent
+	// it, so the list can show its ticks.
+	LastMsgID         string `json:"last_msg_id,omitempty"`
+	LastMsgStatus     string `json:"last_msg_status,omitempty"`
 	LastMsgSenderName string `json:"last_msg_sender_name,omitempty"`
 	Unread            int    `json:"unread"`
 	// Moderation is the chat's AI moderation switch: nil means the default
@@ -121,7 +130,10 @@ const (
 	WamEvtContactsUpdated = "contacts.updated"
 	WamEvtHooksUpdated    = "hooks.updated"
 	WamEvtReactions       = "reactions"
+	WamEvtTranslation     = "translation.updated"
+	WamEvtSummary         = "summary.updated"
 	WamEvtScheduled       = "scheduled.updated"
+	WamEvtListsUpdated    = "lists.updated"
 	WamEvtPoll            = "poll.updated"
 	WamEvtEvent           = "event.updated"
 )
@@ -172,6 +184,22 @@ type WamScheduled struct {
 	FileMime   string    `json:"file_mime,omitempty"`
 	FileSize   int64     `json:"file_size,omitempty"`
 	CreatedSub string    `json:"-"`
+}
+
+// WamList is a broadcast list: people who can be sent the same private message.
+type WamList struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"` // person JIDs
+}
+
+// WamDocument is what a document's card shows.
+type WamDocument struct {
+	Name  string `json:"name,omitempty"`
+	Size  uint64 `json:"size,omitempty"`
+	Pages uint32 `json:"pages,omitempty"`
+	Mime  string `json:"mime,omitempty"`
+	Thumb string `json:"thumb,omitempty"` // JPEG data URL of the first page
 }
 
 // WamPoll is a poll's options with the current votes.

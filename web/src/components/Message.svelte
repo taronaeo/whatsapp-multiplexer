@@ -1,4 +1,6 @@
 <script>
+  import DocumentCard from './DocumentCard.svelte';
+  import Languages from '@lucide/svelte/icons/languages';
   import Check from '@lucide/svelte/icons/check';
   import CheckCheck from '@lucide/svelte/icons/check-check';
   import Clock from '@lucide/svelte/icons/clock';
@@ -16,7 +18,6 @@
   import MapPin from '@lucide/svelte/icons/map-pin';
   import Contact from '@lucide/svelte/icons/contact';
   import X from '@lucide/svelte/icons/x';
-  import Download from '@lucide/svelte/icons/download';
   import ChartBar from '@lucide/svelte/icons/chart-bar';
   import Poll from './Poll.svelte';
   import PollVotes from './PollVotes.svelte';
@@ -92,6 +93,7 @@
     !deleted &&
       (showMedia ||
         !!fileUrl ||
+        m.kind === 'document' ||
         (m.kind === 'poll' && !!m.poll) ||
         (m.kind === 'event' && !!m.event) ||
         (m.kind === 'contact' && !!m.contacts?.length) ||
@@ -182,16 +184,8 @@
         <video controls preload="none" src={fileUrl} class="-mx-1.5 mt-0.5 mb-1 block max-h-80 w-[calc(100%+0.75rem)] rounded-xl bg-black"></video>
       {:else if fileUrl && m.kind === 'audio'}
         <audio controls preload="none" src={fileUrl} class="my-1 h-10 w-64 max-w-full"></audio>
-      {:else if fileUrl && m.kind === 'document'}
-        <a
-          href={`${fileUrl}?download=1`}
-          download
-          class="-mx-1 mt-0.5 mb-1 flex items-center gap-3 rounded-xl bg-foreground/5 px-3 py-2.5 no-underline hover:bg-foreground/10"
-        >
-          <FileText class="size-8 shrink-0 text-muted-foreground" />
-          <span class="min-w-0 flex-1 text-sm">Document</span>
-          <Download class="size-4 shrink-0 text-muted-foreground" />
-        </a>
+      {:else if m.kind === 'document'}
+        <DocumentCard {m} url={fileUrl} />
       {:else if m.kind === 'poll'}
         <Poll {m} />
       {:else if m.kind === 'location' && m.location}
@@ -212,13 +206,19 @@
             : kind[1]}
         </span>
       {/if}
-      {#if !['poll', 'call'].includes(m.kind) && !(m.kind === 'event' && m.event) && !(m.kind === 'contact' && m.contacts?.length) && !(m.kind === 'location' && m.location)}<span class="whitespace-pre-wrap">{#each wamTextParts(shownText, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}</span>{#if longText && !expanded}<button type="button" class="ml-1 font-medium text-brand-text hover:underline" onclick={() => (expanded = true)}>Read more</button>{/if}{/if}
+      {#if !['poll', 'call'].includes(m.kind) && !(m.kind === 'event' && m.event) && !(m.kind === 'contact' && m.contacts?.length) && !(m.kind === 'location' && m.location) && !(m.kind === 'document' && m.text === (m.document?.name || m.text) )}<span class="whitespace-pre-wrap">{#each wamTextParts(shownText, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}</span>{#if longText && !expanded}<button type="button" class="ml-1 font-medium text-brand-text hover:underline" onclick={() => (expanded = true)}>Read more</button>{/if}{/if}
+      {#if m.translation}
+        <div class="mt-1.5 border-t border-foreground/10 pt-1">
+          <div class="flex items-center gap-1 text-[11px] text-muted-foreground"><Languages class="size-3" />Translated to English</div>
+          <p class="whitespace-pre-wrap">{m.translation}</p>
+        </div>
+      {/if}
     {/if}
 
     <span
       class={cn(
         'inline-flex items-center gap-1 text-[11px] leading-none',
-        bare ? 'mt-1 rounded-full bg-background/80 px-2 py-1 text-muted-foreground' : 'float-right mt-2 -mb-1 ml-3 text-muted-foreground',
+        bare ? 'mt-1 rounded-full bg-background/80 px-2 py-1 text-muted-foreground' : 'float-right mt-2 ml-3 text-muted-foreground',
         bare && (m.from_me ? 'float-right' : 'float-left')
       )}
     >

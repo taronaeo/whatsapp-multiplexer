@@ -54,6 +54,10 @@ func WamPreview(m *core.WamMessage) string {
 // WamUpsertMessage inserts a message (ignoring duplicates) and bumps the chat preview.
 // It returns true if the message was newly inserted.
 func (s *WamStore) WamUpsertMessage(ctx context.Context, m *core.WamMessage) (bool, error) {
+	// Filled here so live updates carry the card details too.
+	if m.Kind == "document" {
+		m.Document = wamDocumentInfo(m.Media)
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -152,7 +156,9 @@ func (s *WamStore) wamQueryChats(ctx context.Context, tail string, args ...any) 
 SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me, c.moderation,
 	(SELECT COUNT(*) FROM wam_messages m WHERE m.chat_jid = c.jid AND m.from_me = 0 AND m.is_read = 0 AND m.revoked_at IS NULL),
 	CASE WHEN c.is_group AND NOT c.last_msg_from_me THEN COALESCE((SELECT m.sender_jid || char(31) || m.sender_name FROM wam_messages m
-		WHERE m.chat_jid = c.jid ORDER BY m.ts DESC LIMIT 1), '') ELSE '' END
+		WHERE m.chat_jid = c.jid ORDER BY m.ts DESC LIMIT 1), '') ELSE '' END,
+	CASE WHEN NOT c.is_group AND c.last_msg_from_me THEN COALESCE((SELECT m.id || char(31) || m.status FROM wam_messages m
+		WHERE m.chat_jid = c.jid AND m.revoked_at IS NULL AND m.ts = c.last_msg_at AND m.from_me = 1 LIMIT 1), '') ELSE '' END
 FROM wam_chats c `+tail, args...)
 	if err != nil {
 		return nil, err
@@ -163,11 +169,12 @@ FROM wam_chats c `+tail, args...)
 		var c core.WamChat
 		var last int64
 		var mod sql.NullBool
-		var sender string
-		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread, &sender); err != nil {
+		var sender, sent string
+		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread, &sender, &sent); err != nil {
 			return nil, err
 		}
 		c.LastMsgSender, c.LastMsgSenderName, _ = strings.Cut(sender, "\x1f")
+		c.LastMsgID, c.LastMsgStatus, _ = strings.Cut(sent, "\x1f")
 		if mod.Valid {
 			c.Moderation = &mod.Bool
 		}
@@ -178,7 +185,7 @@ FROM wam_chats c `+tail, args...)
 }
 
 const wamMessageCols = `m.chat_jid, m.id, m.sender_jid, m.sender_name, m.from_me, m.ts, m.kind, m.text, m.quoted_id, m.quoted_text,
-	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''),
+	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''), COALESCE(m.translation, ''), COALESCE(m.summary, ''), CASE WHEN m.kind = 'document' THEN m.media END,
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'send' ORDER BY o.id LIMIT 1), ''),
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), '')`
 
@@ -187,8 +194,9 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	var ts int64
 	var edited, revoked sql.NullInt64
 	var extra string
+	var doc []byte
 	if err := sc.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &ts, &m.Kind, &m.Text, &m.QuotedID,
-		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &extra, &m.SentBy, &m.RevokedBy); err != nil {
+		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &extra, &m.Translation, &m.Summary, &doc, &m.SentBy, &m.RevokedBy); err != nil {
 		return nil, err
 	}
 	if extra != "" {
@@ -197,6 +205,7 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	m.Timestamp = wamFromMillis(ts)
 	m.EditedAt = wamNullTime(edited)
 	m.RevokedAt = wamNullTime(revoked)
+	m.Document = wamDocumentInfo(doc)
 	return &m, nil
 }
 
@@ -209,6 +218,29 @@ FROM wam_messages m JOIN wam_chats c ON c.jid = m.chat_jid WHERE m.chat_jid = ? 
 		return nil, WamErrNotFound
 	}
 	return m, err
+}
+
+// WamSetTranslation saves a message's translation, unless its text is no
+// longer source (edited meanwhile) or it was deleted.
+func (s *WamStore) WamSetTranslation(ctx context.Context, chatJID, id, source, translation string) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET translation = ? WHERE chat_jid = ? AND id = ? AND text = ? AND revoked_at IS NULL`,
+		translation, chatJID, id, source)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// WamSetSummary saves a document's summary, unless the message was deleted.
+func (s *WamStore) WamSetSummary(ctx context.Context, chatJID, id, summary string) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET summary = ? WHERE chat_jid = ? AND id = ? AND revoked_at IS NULL`,
+		summary, chatJID, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // WamListMessages returns up to limit messages older than before (zero = newest), oldest first.
@@ -244,7 +276,7 @@ WHERE m.chat_jid = ? AND m.ts < ? ORDER BY m.ts DESC LIMIT ?`, chatJID, beforeMs
 
 // WamMarkEdited replaces a message's text.
 func (s *WamStore) WamMarkEdited(ctx context.Context, chatJID, id, text string, at time.Time) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET text = ?, edited_at = ? WHERE chat_jid = ? AND id = ?`,
+	_, err := s.DB.ExecContext(ctx, `UPDATE wam_messages SET text = ?, edited_at = ?, translation = NULL WHERE chat_jid = ? AND id = ?`,
 		text, wamMillis(at), chatJID, id)
 	if err != nil {
 		return err
@@ -472,9 +504,21 @@ func (s *WamStore) WamListChatMedia(ctx context.Context, chatJID, what string, l
 	default:
 		cond = `m.kind IN ('image', 'video')`
 	}
+	return s.wamChatMessagesWhere(ctx, chatJID, cond, limit)
+}
+
+// WamSearchMessages finds a chat's messages containing query (ignoring case),
+// newest first. Deleted messages are never matched.
+func (s *WamStore) WamSearchMessages(ctx context.Context, chatJID, query string, limit int) ([]*core.WamMessage, error) {
+	like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query) + "%"
+	return s.wamChatMessagesWhere(ctx, chatJID, `m.text LIKE ? ESCAPE '\'`, limit, like)
+}
+
+func (s *WamStore) wamChatMessagesWhere(ctx context.Context, chatJID, cond string, limit int, args ...any) ([]*core.WamMessage, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+wamMessageCols+`
 FROM wam_messages m JOIN wam_chats c ON c.jid = m.chat_jid
-WHERE m.chat_jid = ? AND m.revoked_at IS NULL AND `+cond+` ORDER BY m.ts DESC LIMIT ?`, chatJID, limit)
+WHERE m.chat_jid = ? AND m.revoked_at IS NULL AND `+cond+` ORDER BY m.ts DESC LIMIT ?`,
+		append(append([]any{chatJID}, args...), limit)...)
 	if err != nil {
 		return nil, err
 	}
