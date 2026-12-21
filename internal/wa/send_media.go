@@ -79,14 +79,13 @@ func wamSniffMime(a core.WamAttachment) string {
 }
 
 // wamThumbnail makes the small JPEG preview WhatsApp shows before a photo downloads.
-func wamThumbnail(data []byte) (thumb []byte, w, h uint32) {
+func wamThumbnail(data []byte, side int) (thumb []byte, w, h uint32) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0
 	}
 	b := img.Bounds()
 	w, h = uint32(b.Dx()), uint32(b.Dy())
-	const side = 72
 	tw, th := b.Dx(), b.Dy()
 	if tw > th {
 		th, tw = max(1, th*side/tw), side
@@ -159,7 +158,7 @@ func (c *WamClient) WamSendMedia(ctx context.Context, actor core.WamActor, chat,
 	text := caption
 	switch kind {
 	case "image":
-		thumb, w, h := wamThumbnail(att.Data)
+		thumb, w, h := wamThumbnail(att.Data, 72)
 		x := &waE2E.ImageMessage{URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256,
 			FileSHA256: up.FileSHA256, FileLength: &up.FileLength, Mimetype: proto.String(mime), Caption: proto.String(caption),
 			JPEGThumbnail: thumb, Width: proto.Uint32(w), Height: proto.Uint32(h), ContextInfo: ci}
@@ -176,6 +175,15 @@ func (c *WamClient) WamSendMedia(ctx context.Context, actor core.WamActor, chat,
 		x := &waE2E.DocumentMessage{URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256,
 			FileSHA256: up.FileSHA256, FileLength: &up.FileLength, Mimetype: proto.String(mime), FileName: proto.String(name),
 			Title: proto.String(name), ContextInfo: ci}
+		if strings.HasPrefix(mime, "image/") { // a picture sent as a file still gets a preview
+			x.JPEGThumbnail, _, _ = wamThumbnail(att.Data, 320)
+		} else if mime == "application/pdf" {
+			thumb, pages := wamPDFPreview(ctx, att.Data)
+			x.JPEGThumbnail = thumb
+			if pages > 0 {
+				x.PageCount = proto.Uint32(pages)
+			}
+		}
 		if caption != "" {
 			x.Caption = proto.String(caption)
 		} else {

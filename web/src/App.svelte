@@ -63,7 +63,7 @@
     <div class="flex h-dvh flex-col bg-background md:flex-row">
       <NavRail variant="rail" class="hidden md:flex" />
 
-      <div class="flex min-h-0 flex-1">
+      <div class="relative flex min-h-0 flex-1">
         {#if wamState.view === 'audit' && wamState.me.is_admin}
           <main class="min-w-0 flex-1"><AuditLog /></main>
         {:else if wamState.view === 'settings'}
@@ -93,6 +93,8 @@
               </div>
             {/if}
           </main>
+          <!-- Chat list and open chats only. -->
+          <Watermark email={wamState.me.email} />
         {/if}
       </div>
 
@@ -100,6 +102,5 @@
         <NavRail variant="bottom" class="md:hidden" />
       {/if}
     </div>
-    <Watermark email={wamState.me.email} />
   {/if}
 </Tooltip.Provider>

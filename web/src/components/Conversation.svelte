@@ -1,12 +1,11 @@
 <script>
   import { tick } from 'svelte';
-  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import Lock from '@lucide/svelte/icons/lock';
   import Shield from '@lucide/svelte/icons/shield';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
-  import { Button } from '$lib/components/ui/button/index.js';
   import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
-  import { wamState, wamOpenChat, wamLoadOlder, wamAlert } from '$lib/state.svelte.js';
+  import { wamState, wamOpenChat, wamLoadOlder, wamLoadPhoneContacts, wamAlert } from '$lib/state.svelte.js';
   import { wamSendText, wamSendFile, wamScheduleMessage, wamEditMessage, wamDeleteMessage, wamSetModeration } from '$lib/api.js';
   import ScheduledBar from './ScheduledBar.svelte';
   import PollDialog from './PollDialog.svelte';
@@ -41,6 +40,11 @@
     }
     const names = [...new Set(messages.filter((m) => !m.from_me).map(wamSenderName))];
     return names.length ? ['You', ...names].join(', ') : 'Group';
+  });
+
+  // Group senders are marked unsaved only if the phone doesn't know them either.
+  $effect(() => {
+    if (chat.is_group && !wamState.phoneContacts.length) wamLoadPhoneContacts().catch(() => {});
   });
 
   $effect(() => {
@@ -101,6 +105,10 @@
     }
   }
 
+  // The header's floating glass pills.
+  const glass =
+    'pointer-events-auto rounded-full border border-foreground/10 bg-background/60 shadow-[0_6px_24px_-8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-xl backdrop-saturate-150';
+
   // ---- AI moderation switch (admins toggle it; everyone sees when it is on) ----
   const isAdmin = $derived(!!wamState.me?.is_admin);
   const modActive = $derived(!!wamState.config?.moderation_active);
@@ -151,28 +159,29 @@
 </script>
 
 <div class="relative flex h-full min-h-0">
-<section class="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-  <header class="flex shrink-0 items-center gap-2 border-b bg-background/95 px-2 pt-[max(env(safe-area-inset-top),0.5rem)] pb-2 backdrop-blur md:px-4">
-    <Button variant="ghost" size="icon-lg" class="rounded-full md:hidden" aria-label="Back" onclick={() => (wamState.activeJid = null)}>
-      <ArrowLeft class="size-5" />
-    </Button>
+<section class="relative flex h-full min-h-0 min-w-0 flex-1 flex-col [--wam-head:calc(max(env(safe-area-inset-top),0.5rem)+3.75rem)]">
+  <!-- Floating "liquid glass" header: messages scroll underneath and fade out. -->
+  <header class="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-2 px-2.5 pt-[max(env(safe-area-inset-top),0.5rem)] pb-3 md:px-4">
+    <div class="absolute inset-0 -z-10 bg-gradient-to-b from-chat from-25% to-transparent"></div>
+    <button type="button" class={cn(glass, 'grid size-12 shrink-0 place-items-center md:hidden')} aria-label="Back" onclick={() => (wamState.activeJid = null)}>
+      <ChevronLeft class="size-7 pr-0.5" />
+    </button>
     <button
       type="button"
-      class="-my-1 flex min-w-0 flex-1 items-center gap-2 rounded-xl py-1 pr-2 text-left hover:bg-muted/60"
+      class={cn(glass, 'flex h-12 min-w-0 items-center gap-2.5 pr-5 pl-[3px] text-left')}
       aria-label={chat.is_group ? 'Group info' : 'Contact info'}
       onclick={() => (infoOpen = true)}
     >
-      <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} size="md" photo />
-      <div class="min-w-0 flex-1 pl-1">
+      <Avatar {jid} name={wamChatTitle(chat)} group={chat.is_group} photo class="size-10 text-sm" />
+      <div class="min-w-0 leading-tight">
         <div class="truncate font-semibold">{wamChatTitle(chat)}</div>
         <div class="truncate text-xs text-muted-foreground">{subtitle}</div>
       </div>
     </button>
     {#if isAdmin}
-      <Button
-        variant="ghost"
-        size="icon-lg"
-        class={cn('shrink-0 rounded-full', modActive && modOn ? 'bg-brand-soft text-brand-text hover:bg-brand-soft hover:text-brand-text dark:hover:bg-brand-soft' : 'text-muted-foreground')}
+      <button
+        type="button"
+        class={cn(glass, 'ml-auto grid size-12 shrink-0 place-items-center', modActive && modOn ? 'text-brand-text' : 'text-muted-foreground')}
         aria-label={modOn && modActive ? 'AI moderation is on. Turn off' : 'Turn on AI moderation'}
         aria-pressed={modActive && modOn}
         title={modActive ? (modOn ? 'AI moderation: on (click to turn off)' : 'AI moderation: off (click to turn on)') : 'The Moderation hook is off (Settings → Hooks)'}
@@ -180,15 +189,15 @@
         onclick={wamToggleModeration}
       >
         {#if modActive && modOn}<ShieldCheck class="size-5" />{:else}<Shield class="size-5" />{/if}
-      </Button>
+      </button>
     {:else if modActive && modOn}
-      <span class="grid size-9 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-text" title="AI moderation is on for this chat" aria-label="AI moderation is on">
+      <span class={cn(glass, 'ml-auto grid size-12 shrink-0 place-items-center text-brand-text')} title="AI moderation is on for this chat" aria-label="AI moderation is on">
         <ShieldCheck class="size-5" />
       </span>
     {/if}
   </header>
 
-  <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-3 md:px-[6%]" bind:this={scroller} onscroll={wamOnScroll}>
+  <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 pt-[var(--wam-head)] pb-3 md:px-[6%]" bind:this={scroller} onscroll={wamOnScroll}>
     {#if !wamState.hasMore[jid] && messages.length}
       <div class="mx-auto my-2 flex max-w-sm items-start gap-2 rounded-lg bg-background/80 px-3 py-2 text-center text-xs text-warning shadow-xs">
         <Lock class="mt-0.5 size-3.5 shrink-0" />

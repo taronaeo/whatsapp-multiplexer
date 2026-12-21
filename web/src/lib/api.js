@@ -60,6 +60,7 @@ export const wamRespondEvent = (jid, id, response) =>
 export const wamSendContactCard = (jid, name, phone) => wamApi(`/api/chats/${enc(jid)}/contact-cards`, { method: 'POST', body: { name, phone } });
 export const wamFetchCalls = () => wamApi('/api/calls');
 export const wamFetchChatInfo = (jid) => wamApi(`/api/chats/${enc(jid)}/info`);
+export const wamSearchChat = (jid, q) => wamApi(`/api/chats/${enc(jid)}/search?q=${enc(q)}`);
 export const wamFetchChatMedia = (jid, kind) => wamApi(`/api/chats/${enc(jid)}/media?kind=${enc(kind)}`);
 export const wamFetchScheduled = (jid) => wamApi(`/api/scheduled?chat_jid=${enc(jid)}`);
 export const wamCancelScheduled = (id) => wamApi(`/api/scheduled/${enc(id)}`, { method: 'DELETE' });
@@ -88,6 +89,11 @@ export const wamFetchAudit = (params) => wamApi('/api/admin/audit?' + new URLSea
 export const wamVerifyAudit = () => wamApi('/api/admin/audit/verify');
 
 export const wamFetchContacts = () => wamApi('/api/contacts');
+export const wamFetchLists = () => wamApi('/api/lists');
+export const wamSaveList = ({ id, name, members }) =>
+  wamApi(id ? `/api/lists/${id}` : '/api/lists', { method: id ? 'PUT' : 'POST', body: { name, members } });
+export const wamDeleteList = (id) => wamApi(`/api/lists/${id}`, { method: 'DELETE' });
+export const wamSendList = (id, text) => wamApi(`/api/lists/${id}/send`, { method: 'POST', body: { text } });
 export const wamFetchPhoneContacts = () => wamApi('/api/wa/contacts');
 export const wamFetchParticipants = (jid) => wamApi(`/api/chats/${encodeURIComponent(jid)}/participants`);
 export const wamSaveContact = (contact) => wamApi('/api/contacts', { method: 'POST', body: contact });

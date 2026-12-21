@@ -324,6 +324,15 @@ func TestWamAPIProfile(t *testing.T) {
 			t.Fatalf("media %s = %d, want %d", id, r.Code, want)
 		}
 	}
+	// Seeking in audio and video needs partial responses.
+	req := httptest.NewRequest("GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", nil)
+	req.AddCookie(&http.Cookie{Name: auth.WamSessionCookie, Value: "user"})
+	req.Header.Set("Range", "bytes=8-11")
+	part := httptest.NewRecorder()
+	h.ServeHTTP(part, req)
+	if part.Code != http.StatusPartialContent || part.Body.String() != "WEBP" {
+		t.Fatalf("range = %d %q", part.Code, part.Body)
+	}
 	if r := wamDo(h, "GET", "/api/chats/1@s.whatsapp.net/messages/STK/media", "", "", false); r.Code != 401 {
 		t.Fatalf("unauthenticated media = %d", r.Code)
 	}
@@ -568,6 +577,15 @@ func TestWamChatInfoAndMedia(t *testing.T) {
 	for _, k := range []string{"media", "docs", "links"} {
 		if r := wamDo(h, "GET", "/api/chats/6590000001@s.whatsapp.net/media?kind="+k, "user", "", false); r.Code != 200 {
 			t.Fatalf("%s = %d %s", k, r.Code, r.Body.String())
+		}
+	}
+
+	const chat = "/api/chats/6590000001@s.whatsapp.net"
+	wamDo(h, "POST", chat+"/messages", "user", `{"text":"Roster for 100% attendance"}`, true)
+	for q, want := range map[string]bool{"roster": true, "100%25": true, "nothing": false, "1_0": false, "": false} {
+		r := wamDo(h, "GET", chat+"/search?q="+q, "user", "", false)
+		if r.Code != 200 || strings.Contains(r.Body.String(), "attendance") != want {
+			t.Fatalf("search %q = %d %s", q, r.Code, r.Body.String())
 		}
 	}
 }

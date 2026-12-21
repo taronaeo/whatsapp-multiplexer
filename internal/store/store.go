@@ -225,6 +225,13 @@ CREATE TABLE wam_poll_votes (
 `,
 	// v11: structured content of location, contact and event messages (JSON).
 	`ALTER TABLE wam_messages ADD COLUMN extra TEXT;`,
+	// v12: English translation of a message, shown only in the app.
+	`ALTER TABLE wam_messages ADD COLUMN translation TEXT;`,
+	// v13: AI summary of a document, shown only in the app.
+	`ALTER TABLE wam_messages ADD COLUMN summary TEXT;`,
+	// v14: broadcast lists (members is a JSON array of JIDs).
+	`CREATE TABLE wam_lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, members TEXT NOT NULL,
+		updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL);`,
 }
 
 func (s *WamStore) wamMigrate(ctx context.Context) error {

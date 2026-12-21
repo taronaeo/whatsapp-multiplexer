@@ -48,6 +48,13 @@
     "device_name": "Acme Corp",
     "platform": "desktop"
   },
+  "translation": {
+    "model": "",
+    "context_messages": 10
+  },
+  "summary": {
+    "model": ""
+  },
   "google_drive": {
     "api_key": "",
     "app_id": ""

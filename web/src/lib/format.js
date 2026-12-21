@@ -16,6 +16,11 @@ export function wamSenderName(m) {
   return wamContactFor(m.sender_jid)?.name || m.sender_name || wamJidLabel(m.sender_jid || '');
 }
 
+// "+65 8611 4366" for Singapore numbers; others as they are.
+export function wamPhoneLabel(digits) {
+  return /^65\d{8}$/.test(digits) ? `+65 ${digits.slice(2, 6)} ${digits.slice(6)}` : `+${digits}`;
+}
+
 export function wamJidLabel(jid) {
   const [user, server] = jid.split('@');
   if (server === 's.whatsapp.net') return '+' + user.split(':')[0];

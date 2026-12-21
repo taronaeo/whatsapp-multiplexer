@@ -1,4 +1,7 @@
 <script>
+  import Check from '@lucide/svelte/icons/check';
+  import CheckCheck from '@lucide/svelte/icons/check-check';
+  import Clock from '@lucide/svelte/icons/clock';
   import SquarePen from '@lucide/svelte/icons/square-pen';
   import Contact from '@lucide/svelte/icons/contact';
   import Search from '@lucide/svelte/icons/search';
@@ -131,7 +134,14 @@
             </div>
             <div class="mt-0.5 flex items-center justify-between gap-2">
               <span class="truncate text-sm text-muted-foreground">
-                {#if chat.last_msg_from_me}<span class="text-foreground/70">{'You: '}</span>{:else if chat.is_group && chat.last_msg_sender}<span class="text-foreground/70"
+                {#if chat.last_msg_from_me && !chat.is_group && chat.last_msg_id}<span
+                    class={cn('mr-1 inline-flex align-text-bottom', chat.last_msg_status === 'read' && 'text-tick-read')}
+                    aria-label={chat.last_msg_status || 'pending'}
+                  >
+                    {#if chat.last_msg_status === 'read' || chat.last_msg_status === 'delivered'}<CheckCheck class="size-4" strokeWidth={2.25} />
+                    {:else if chat.last_msg_status === 'sent'}<Check class="size-4" strokeWidth={2.25} />
+                    {:else}<Clock class="size-3.5" strokeWidth={2.25} />{/if}
+                  </span>{:else if chat.last_msg_from_me}<span class="text-foreground/70">{'You: '}</span>{:else if chat.is_group && chat.last_msg_sender}<span class="text-foreground/70"
                     >{wamSenderName({ sender_jid: chat.last_msg_sender, sender_name: chat.last_msg_sender_name })}{": "}
                   </span>{/if}{chat.last_msg_text}
               </span>

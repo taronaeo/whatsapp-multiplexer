@@ -12,14 +12,16 @@ import (
 )
 
 type WamConfig struct {
-	Org        WamOrg        `json:"org"`
-	Server     WamServer     `json:"server"`
-	OIDC       WamOIDC       `json:"oidc"`
-	Authz      WamAuthz      `json:"authz"`
-	Moderation WamModeration `json:"moderation"`
-	Hooks      WamHooks      `json:"hooks"`
-	WhatsApp   WamWhatsApp   `json:"whatsapp"`
-	Drive      WamDrive      `json:"google_drive"`
+	Org         WamOrg         `json:"org"`
+	Server      WamServer      `json:"server"`
+	OIDC        WamOIDC        `json:"oidc"`
+	Authz       WamAuthz       `json:"authz"`
+	Moderation  WamModeration  `json:"moderation"`
+	Translation WamTranslation `json:"translation"`
+	Summary     WamSummary     `json:"summary"`
+	Hooks       WamHooks       `json:"hooks"`
+	WhatsApp    WamWhatsApp    `json:"whatsapp"`
+	Drive       WamDrive       `json:"google_drive"`
 }
 
 // WamDrive turns on "Google Drive" in the attach menu (Google Picker). It needs a
@@ -79,6 +81,28 @@ type WamAuthz struct {
 	AllowedDomains []string `json:"allowed_domains"`
 	AllowedEmails  []string `json:"allowed_emails"`
 	AdminEmails    []string `json:"admin_emails"`
+}
+
+// WamTranslation configures the translate hook. Provider, endpoint and API key
+// default to the moderation ones (the same AI server); the model must be a chat
+// model, not a Guardian classifier.
+type WamTranslation struct {
+	Provider        string `json:"provider"`
+	Endpoint        string `json:"endpoint"`
+	Model           string `json:"model"`
+	APIKeyEnv       string `json:"api_key_env"`
+	TimeoutMS       int    `json:"timeout_ms"`
+	ContextMessages int    `json:"context_messages"`
+}
+
+// WamSummary configures the document summary hook. Anything unset is taken from
+// translation, which in turn defaults to the moderation AI server.
+type WamSummary struct {
+	Provider  string `json:"provider"`
+	Endpoint  string `json:"endpoint"`
+	Model     string `json:"model"`
+	APIKeyEnv string `json:"api_key_env"`
+	TimeoutMS int    `json:"timeout_ms"`
 }
 
 type WamModeration struct {
@@ -180,6 +204,32 @@ func (c *WamConfig) wamApplyDefaults() {
 	}
 	if c.Hooks.Workers <= 0 {
 		c.Hooks.Workers = 4
+	}
+	tr := &c.Translation
+	if tr.Endpoint == "" {
+		tr.Endpoint, tr.Provider, tr.APIKeyEnv = c.Moderation.Endpoint, c.Moderation.Provider, c.Moderation.APIKeyEnv
+	}
+	if tr.Provider == "" {
+		tr.Provider = "ollama"
+	}
+	if tr.TimeoutMS <= 0 {
+		tr.TimeoutMS = 14000
+	}
+	if tr.ContextMessages <= 0 {
+		tr.ContextMessages = 10
+	}
+	sm := &c.Summary
+	if sm.Endpoint == "" {
+		sm.Endpoint, sm.Provider, sm.APIKeyEnv = tr.Endpoint, tr.Provider, tr.APIKeyEnv
+	}
+	if sm.Provider == "" {
+		sm.Provider = "ollama"
+	}
+	if sm.Model == "" {
+		sm.Model = tr.Model
+	}
+	if sm.TimeoutMS <= 0 {
+		sm.TimeoutMS = 14000
 	}
 	if c.Hooks.TimeoutMS <= 0 {
 		c.Hooks.TimeoutMS = 15000
