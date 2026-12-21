@@ -113,6 +113,34 @@ func wamEnsureChat(ctx context.Context, ex wamExecer, jid string, isGroup bool) 
 	return err
 }
 
+// WamChatJIDs returns every chat's address.
+func (s *WamStore) WamChatJIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT jid FROM wam_chats`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		out = append(out, jid)
+	}
+	return out, rows.Err()
+}
+
+// WamSetPinned records whether a chat is pinned and reports whether that changed.
+func (s *WamStore) WamSetPinned(ctx context.Context, jid string, pinned bool) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE wam_chats SET pinned = ? WHERE jid = ? AND pinned != ?`, pinned, jid, pinned)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // WamSetChatName sets a chat's display name. If onlyIfEmpty is set, an existing name is kept.
 func (s *WamStore) WamSetChatName(ctx context.Context, jid, name string, isGroup, onlyIfEmpty bool) error {
 	if name == "" {
@@ -146,12 +174,12 @@ func (s *WamStore) WamListChats(ctx context.Context, limit int) ([]*core.WamChat
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	return s.wamQueryChats(ctx, `WHERE c.last_msg_at > 0 ORDER BY c.last_msg_at DESC LIMIT ?`, limit)
+	return s.wamQueryChats(ctx, `WHERE c.last_msg_at > 0 ORDER BY c.pinned DESC, c.last_msg_at DESC LIMIT ?`, limit)
 }
 
 func (s *WamStore) wamQueryChats(ctx context.Context, tail string, args ...any) ([]*core.WamChat, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me, c.moderation,
+SELECT c.jid, c.name, c.is_group, c.last_msg_at, c.last_msg_text, c.last_msg_from_me, c.moderation, c.pinned,
 	(SELECT COUNT(*) FROM wam_messages m WHERE m.chat_jid = c.jid AND m.from_me = 0 AND m.is_read = 0 AND m.revoked_at IS NULL),
 	CASE WHEN c.is_group AND NOT c.last_msg_from_me THEN COALESCE((SELECT m.sender_jid || char(31) || m.sender_name FROM wam_messages m
 		WHERE m.chat_jid = c.jid ORDER BY m.ts DESC LIMIT 1), '') ELSE '' END,
@@ -168,7 +196,7 @@ FROM wam_chats c `+tail, args...)
 		var last int64
 		var mod sql.NullBool
 		var sender, sent string
-		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Unread, &sender, &sent); err != nil {
+		if err := rows.Scan(&c.JID, &c.Name, &c.IsGroup, &last, &c.LastMsgText, &c.LastMsgFromMe, &mod, &c.Pinned, &c.Unread, &sender, &sent); err != nil {
 			return nil, err
 		}
 		c.LastMsgSender, c.LastMsgSenderName, _ = strings.Cut(sender, "\x1f")
@@ -185,16 +213,18 @@ FROM wam_chats c `+tail, args...)
 const wamMessageCols = `m.chat_jid, m.id, m.sender_jid, m.sender_name, m.from_me, m.ts, m.kind, m.text, m.quoted_id, m.quoted_text,
 	m.status, m.is_read, m.edited_at, m.revoked_at, c.is_group, m.media IS NOT NULL, COALESCE(m.extra, ''), COALESCE(m.translation, ''), COALESCE(m.summary, ''), CASE WHEN m.kind IN ('document', 'audio') THEN m.media END,
 	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'send' ORDER BY o.id LIMIT 1), ''),
-	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), '')`
+	COALESCE((SELECT actor FROM wam_outgoing_actions o WHERE o.chat_jid = m.chat_jid AND o.wa_msg_id = m.id AND o.action = 'revoke' ORDER BY o.id DESC LIMIT 1), ''),
+	COALESCE((SELECT q.sender_jid || char(31) || q.sender_name || char(31) || q.from_me FROM wam_messages q WHERE m.quoted_id != '' AND q.chat_jid = m.chat_jid AND q.id = m.quoted_id), '')`
 
 func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error) {
+	var quoted string
 	var m core.WamMessage
 	var ts int64
 	var edited, revoked sql.NullInt64
 	var extra string
 	var doc []byte
 	if err := sc.Scan(&m.ChatJID, &m.ID, &m.SenderJID, &m.SenderName, &m.FromMe, &ts, &m.Kind, &m.Text, &m.QuotedID,
-		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &extra, &m.Translation, &m.Summary, &doc, &m.SentBy, &m.RevokedBy); err != nil {
+		&m.QuotedText, &m.Status, &m.Read, &edited, &revoked, &m.IsGroup, &m.HasMedia, &extra, &m.Translation, &m.Summary, &doc, &m.SentBy, &m.RevokedBy, &quoted); err != nil {
 		return nil, err
 	}
 	if extra != "" {
@@ -204,6 +234,9 @@ func wamScanMessage(sc interface{ Scan(...any) error }) (*core.WamMessage, error
 	m.EditedAt = wamNullTime(edited)
 	m.RevokedAt = wamNullTime(revoked)
 	wamFillMedia(&m, doc)
+	if f := strings.Split(quoted, "\x1f"); len(f) == 3 {
+		m.QuotedSenderJID, m.QuotedSenderName, m.QuotedFromMe = f[0], f[1], f[2] == "1"
+	}
 	return &m, nil
 }
 

@@ -31,29 +31,33 @@ var WamSystemActor = WamActor{}
 
 // WamMessage is our normalised view of a WhatsApp message.
 type WamMessage struct {
-	ChatJID    string        `json:"chat_jid"`
-	ID         string        `json:"id"`
-	SenderJID  string        `json:"sender_jid"`
-	SenderName string        `json:"sender_name"`
-	FromMe     bool          `json:"from_me"`
-	IsGroup    bool          `json:"is_group"`
-	Timestamp  time.Time     `json:"timestamp"`
-	Kind       string        `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
-	Text       string        `json:"text"`
-	QuotedID   string        `json:"quoted_id,omitempty"`
-	QuotedText string        `json:"quoted_text,omitempty"`
-	Status     string        `json:"status,omitempty"` // for from_me: sent, delivered, read
-	Read       bool          `json:"read"`
-	EditedAt   *time.Time    `json:"edited_at,omitempty"`
-	RevokedAt  *time.Time    `json:"revoked_at,omitempty"`
-	RevokedBy  string        `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
-	SentBy     string        `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
-	HasMedia   bool          `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
-	Media      []byte        `json:"-"`                    // serialized WhatsApp media message (download keys)
-	Mentions   []WamMention  `json:"mentions,omitempty"`
-	Reactions  []WamReaction `json:"reactions,omitempty"` // emoji reactions, grouped by emoji
-	Document   *WamDocument  `json:"document,omitempty"`  // for kind "document"
-	Audio      *WamAudio     `json:"audio,omitempty"`     // for kind "audio"
+	ChatJID    string    `json:"chat_jid"`
+	ID         string    `json:"id"`
+	SenderJID  string    `json:"sender_jid"`
+	SenderName string    `json:"sender_name"`
+	FromMe     bool      `json:"from_me"`
+	IsGroup    bool      `json:"is_group"`
+	Timestamp  time.Time `json:"timestamp"`
+	Kind       string    `json:"kind"` // text, image, video, audio, document, sticker, location, contact, other
+	Text       string    `json:"text"`
+	QuotedID   string    `json:"quoted_id,omitempty"`
+	QuotedText string    `json:"quoted_text,omitempty"`
+	// Who wrote the quoted message, when it is in our history.
+	QuotedSenderJID  string        `json:"quoted_sender_jid,omitempty"`
+	QuotedSenderName string        `json:"quoted_sender_name,omitempty"`
+	QuotedFromMe     bool          `json:"quoted_from_me,omitempty"`
+	Status           string        `json:"status,omitempty"` // for from_me: sent, delivered, read
+	Read             bool          `json:"read"`
+	EditedAt         *time.Time    `json:"edited_at,omitempty"`
+	RevokedAt        *time.Time    `json:"revoked_at,omitempty"`
+	RevokedBy        string        `json:"revoked_by,omitempty"` // internal actor that revoked it, if done through us
+	SentBy           string        `json:"sent_by,omitempty"`    // internal actor that sent it, if done through us
+	HasMedia         bool          `json:"has_media,omitempty"`  // a sticker/photo the server can fetch via /media
+	Media            []byte        `json:"-"`                    // serialized WhatsApp media message (download keys)
+	Mentions         []WamMention  `json:"mentions,omitempty"`
+	Reactions        []WamReaction `json:"reactions,omitempty"` // emoji reactions, grouped by emoji
+	Document         *WamDocument  `json:"document,omitempty"`  // for kind "document"
+	Audio            *WamAudio     `json:"audio,omitempty"`     // for kind "audio"
 	// Summary is an AI's one-sentence description of a document (summary hook).
 	Summary string `json:"summary,omitempty"`
 	// Translation is the English translation shown in the app (translate hook).
@@ -95,6 +99,7 @@ type WamChat struct {
 	LastMsgStatus     string `json:"last_msg_status,omitempty"`
 	LastMsgSenderName string `json:"last_msg_sender_name,omitempty"`
 	Unread            int    `json:"unread"`
+	Pinned            bool   `json:"pinned"` // pinned on the phone
 	// Moderation is the chat's AI moderation switch: nil means the default
 	// from moderation.scope in the config.
 	Moderation *bool `json:"moderation"`
@@ -109,6 +114,8 @@ type WamContact struct {
 	Notes     string    `json:"notes,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
+	// Lists are the broadcast lists an import row asks to join; not stored here.
+	Lists []string `json:"-"`
 }
 
 // WamEvent is pushed to connected browsers over the WebSocket.

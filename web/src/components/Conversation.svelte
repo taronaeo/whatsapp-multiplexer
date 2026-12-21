@@ -73,6 +73,28 @@
     }
   }
 
+  // Tapping a quoted reply scrolls to the original, loading older pages until
+  // it is there, and flashes it.
+  async function wamJumpTo(id) {
+    stickToBottom = false;
+    const find = () => scroller?.querySelector(`[data-msg="${CSS.escape(id)}"]`);
+    loadingOlder = true; // the scroll handler must not load at the same time
+    try {
+      for (let pages = 0; !find() && wamState.hasMore[jid] && pages < 20; pages++) {
+        if (!(await wamLoadOlder(jid))) break;
+        await tick();
+      }
+    } catch (e) {
+      return wamAlert(e.message, 'error');
+    } finally {
+      loadingOlder = false;
+    }
+    const el = find();
+    if (!el) return wamAlert('The original message is not in this chat’s history', 'note');
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.animate([{ backgroundColor: 'transparent' }, { backgroundColor: 'color-mix(in oklab, var(--primary) 25%, transparent)', offset: 0.3 }, { backgroundColor: 'transparent' }], { duration: 1600, delay: 250 });
+  }
+
   async function wamSubmit(text, { file = null, sendAt = '' } = {}) {
     try {
       if (editing) {
@@ -147,10 +169,23 @@
     const out = [];
     messages.forEach((m, i) => {
       if (wamShowDay(i)) out.push({ key: m.id, label: wamDayLabel(m.timestamp), items: [] });
-      out.at(-1).items.push({ m, i });
+      // Stickers sent one after another sit two to a row, like WhatsApp.
+      const items = out.at(-1).items;
+      const last = items.at(-1)?.at(-1)?.m;
+      if (last && wamIsSticker(m) && wamIsSticker(last) && last.from_me === m.from_me && (m.from_me || last.sender_jid === m.sender_jid)) {
+        items.at(-1).push({ m, i });
+      } else {
+        items.push([{ m, i }]);
+      }
     });
     return out;
   });
+
+  const wamIsSticker = (m) => m.kind === 'sticker' && m.has_media && !m.revoked_at && !m.quoted_id;
+
+  // Where one person's run of messages ends and another's begins.
+  const wamNewSpeaker = (i) =>
+    messages[i - 1].from_me !== messages[i].from_me || (!messages[i].from_me && messages[i - 1].sender_jid !== messages[i].sender_jid);
 
   function wamShowDay(i) {
     if (i === 0) return true;
@@ -205,19 +240,27 @@
       </div>
     {/if}
     {#each days as day (day.key)}
-      <div class="flex flex-col gap-0.5">
+      <div class="flex flex-col gap-1">
         <div class="sticky top-0 z-10 my-2 flex justify-center">
           <span class="rounded-md bg-background/90 px-3 py-1 text-xs font-medium shadow-xs backdrop-blur">{day.label}</span>
         </div>
-      {#each day.items as { m, i } (m.id)}
+      {#each day.items as run (run[0].m.id)}
+      <div class={run.length > 1 ? cn('grid grid-cols-[repeat(2,9rem)] items-end gap-x-0.5 gap-y-1', run[0].m.from_me ? 'self-end' : 'self-start') : 'contents'}>
+      {#each run as { m, i } (m.id)}
       <Message
         {m}
+        tiled={run.length > 1}
+        onJump={wamJumpTo}
+        tail={i === messages.length - 1 || wamShowDay(i + 1) || wamNewSpeaker(i + 1)}
+        spaced={!wamShowDay(i) && wamNewSpeaker(i)}
         showSender={chat.is_group && !m.from_me && (i === 0 || messages[i - 1].sender_jid !== m.sender_jid || wamShowDay(i))}
         onReply={(msg) => { editing = null; replyTo = msg; }}
         onEdit={(msg) => { replyTo = null; editing = msg; }}
         onDelete={(msg) => (pendingDelete = msg)}
         canModerate={chat.is_group}
       />
+      {/each}
+      </div>
       {/each}
       </div>
     {/each}

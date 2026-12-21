@@ -18,7 +18,7 @@
   import Sticker from '@lucide/svelte/icons/sticker';
   import MapPin from '@lucide/svelte/icons/map-pin';
   import Contact from '@lucide/svelte/icons/contact';
-  import X from '@lucide/svelte/icons/x';
+  import PhotoViewer from './PhotoViewer.svelte';
   import ChartBar from '@lucide/svelte/icons/chart-bar';
   import Poll from './Poll.svelte';
   import PollVotes from './PollVotes.svelte';
@@ -30,13 +30,12 @@
   import EventCard from './EventCard.svelte';
   import CalendarDays from '@lucide/svelte/icons/calendar-days';
   import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { wamFetchAttribution, wamReactMessage } from '$lib/api.js';
   import { wamTime, wamSenderColor, wamSenderName, wamTextParts, wamJidLabel, wamPhoneLabel, WAM_EDIT_WINDOW_MS } from '$lib/format.js';
   import { wamAlert, wamState } from '$lib/state.svelte.js';
   import { cn } from '$lib/utils.js';
 
-  let { m, showSender, onReply, onEdit, onDelete, canModerate } = $props();
+  let { m, showSender, spaced, tail, tiled, onJump, onReply, onEdit, onDelete, canModerate } = $props();
 
   const deleted = $derived(!!m.revoked_at);
   const canEdit = $derived(m.from_me && !deleted && m.kind === 'text' && Date.now() - new Date(m.timestamp) < WAM_EDIT_WINDOW_MS);
@@ -60,6 +59,17 @@
     if (!showSender || server !== 's.whatsapp.net') return '';
     const saved = wamState.contactsByJid[m.sender_jid] || wamState.phoneContacts.some((c) => c.jid === m.sender_jid);
     return saved ? '' : user.split(':')[0];
+  });
+
+  // Who is being replied to. A message that just arrived has no sender from the
+  // server yet, so look for the quoted one among those loaded.
+  const quoted = $derived.by(() => {
+    const found = m.quoted_sender_jid || m.quoted_from_me ? null : wamState.messages[m.chat_jid]?.find((x) => x.id === m.quoted_id);
+    const jid = m.quoted_sender_jid || found?.sender_jid || '';
+    const fromMe = m.quoted_from_me || !!found?.from_me;
+    if (!fromMe && !jid) return { name: '', color: 'var(--primary)' };
+    if (fromMe) return { name: 'You', color: 'var(--primary)' };
+    return { name: wamSenderName({ sender_jid: jid, sender_name: m.quoted_sender_name || found?.sender_name }), color: wamSenderColor(jid) };
   });
 
   // Stickers and photos are fetched through our server (never from WhatsApp's CDN directly).
@@ -127,26 +137,29 @@
   async function wamInfo() {
     try {
       const rows = await wamFetchAttribution(m.chat_jid, m.id);
-      if (!rows.length) return wamAlert('No internal actions recorded for this message (sent from the phone or received).');
-      wamAlert(rows.map((r) => `${r.action} by ${r.actor} · ${new Date(r.created_at).toLocaleString()}`).join('\n'));
+      if (!rows.length) return wamAlert('No internal actions recorded for this message (sent from the phone or received).', 'note');
+      wamAlert(rows.map((r) => `${r.action} by ${r.actor} · ${new Date(r.created_at).toLocaleString()}`).join('\n'), 'note');
     } catch (e) {
       wamAlert(e.message, 'error');
     }
   }
 </script>
 
-<div class={cn('flex', m.from_me ? 'justify-end' : 'justify-start', showSender && 'mt-2', reactions.length && 'mb-3.5')}>
+<div data-msg={m.id} class={cn('flex rounded-lg', m.from_me ? 'justify-end' : 'justify-start', spaced && 'mt-2', reactions.length && 'mb-3.5')}>
   <div
     class={cn(
       'group relative max-w-[85%] min-w-24 rounded-2xl text-[15px] leading-snug break-words md:max-w-[65%]',
-      bare ? 'pb-1' : cn('px-3 pt-1.5 pb-2 shadow-xs', !card && '[@media(hover:none)]:pr-9'),
-      bare ? '' : m.from_me ? 'rounded-br-md bg-bubble-out' : 'rounded-bl-md bg-bubble-in',
-      showMedia && m.kind === 'image' && 'w-72 max-w-[85%]'
+      bare ? 'pb-1' : cn('px-3 shadow-xs', card ? 'pt-1.5 pb-2' : 'pt-2 pb-1.5 [@media(hover:none)]:pr-9'),
+      bare ? '' : m.from_me ? 'bg-bubble-out' : 'bg-bubble-in',
+      tail && !bare && (m.from_me ? 'wam-tail-out' : 'wam-tail-in'),
+      showMedia && m.kind === 'image' && 'w-72 max-w-[85%]',
+      tiled && 'max-w-full md:max-w-full'
     )}
   >
     {#if showSender}
-      <div class={cn('mb-0.5 flex items-baseline justify-between gap-4 text-sm', card && '[@media(hover:none)]:pr-6')}>
-        <span class="min-w-0 truncate font-semibold" style:color={wamSenderColor(m.sender_jid)}>{unsavedPhone ? '~ ' : ''}{wamSenderName(m)}</span>
+      <!-- Over a sticker, which has no bubble, the name gets a pill of its own. -->
+      <div class={cn('flex items-baseline justify-between gap-4 text-sm', bare ? 'wam-tail-in relative mb-1 w-fit max-w-full rounded-2xl bg-bubble-in px-3 py-1' : 'mb-0.5', card && !bare && '[@media(hover:none)]:pr-6')}>
+        <span class="min-w-0 truncate font-semibold" style:color={wamSenderColor(m.sender_jid)}>{unsavedPhone ? '~ ' : ''}{unsavedPhone ? wamSenderName(m).replace(/^~\s*/, '') : wamSenderName(m)}</span>
         {#if unsavedPhone && wamSenderName(m) !== wamJidLabel(m.sender_jid)}
           <span class="shrink-0 text-xs text-muted-foreground tabular-nums">{wamPhoneLabel(unsavedPhone)}</span>
         {/if}
@@ -158,9 +171,20 @@
       </div>
     {/if}
     {#if m.quoted_id && !deleted}
-      <div class="mt-1 mb-1.5 line-clamp-3 rounded-lg border-l-4 border-primary bg-foreground/5 px-2.5 py-1.5 text-sm text-muted-foreground">
-        {#if m.quoted_text}{#each wamTextParts(m.quoted_text, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}{:else}Message{/if}
-      </div>
+      <!-- The colour bar is its own strip: a border would curve round the corners. -->
+      <button
+        type="button"
+        class="mt-1 mb-1.5 flex w-full cursor-pointer overflow-hidden rounded-md bg-foreground/5 text-left text-sm text-muted-foreground hover:bg-foreground/10"
+        aria-label="Go to the quoted message"
+        onclick={() => onJump(m.quoted_id)}
+      >
+        <div class="w-1 shrink-0" style:background={quoted.color}></div>
+        <div class="min-w-0 flex-1 px-2.5 py-1.5">
+        {#if quoted.name}<div class="truncate font-semibold" style:color={quoted.color}>{quoted.name}</div>{/if}
+        <!-- Clamped inside the padding, or a fourth line would show through it. -->
+        <div class="line-clamp-3 break-words">{#if m.quoted_text}{#each wamTextParts(m.quoted_text, m.mentions) as p}{#if p.mention}<span class="font-medium text-brand-text">{p.mention}</span>{:else}{p.text}{/if}{/each}{:else}Message{/if}</div>
+        </div>
+      </button>
     {/if}
 
     {#if deleted}
@@ -232,7 +256,7 @@
     <span
       class={cn(
         'inline-flex items-center gap-1 text-[11px] leading-none',
-        bare ? 'mt-1 rounded-full bg-background/80 px-2 py-1 text-muted-foreground' : 'float-right mt-2 ml-3 text-muted-foreground',
+        bare ? 'mt-1 rounded-full bg-background/80 px-2 py-1 text-muted-foreground' : cn('float-right mt-2 ml-3 text-muted-foreground', !card && '-mb-0.5'),
         bare && (m.from_me ? 'float-right' : 'float-left')
       )}
     >
@@ -311,7 +335,7 @@
         )}
         title={reactionTitle}
         aria-label={`Reactions: ${reactionTitle.replaceAll('\n', '; ')}`}
-        onclick={() => wamAlert(reactionTitle)}
+        onclick={() => wamAlert(reactionTitle, 'note')}
       >
         {#each reactions.slice(0, 3) as r (r.emoji)}<span>{r.emoji}</span>{/each}
         {#if reactionTotal > 1}<span class="ml-0.5 text-xs text-muted-foreground tabular-nums">{reactionTotal}</span>{/if}
@@ -321,25 +345,11 @@
 </div>
 
 {#if showMedia && m.kind === 'image'}
-  <!-- Tap outside, press Esc or use the close button to dismiss. -->
-  <Dialog.Root bind:open={viewing}>
-    <Dialog.Content
-      showCloseButton={false}
-      class="w-auto max-w-[calc(100vw-1rem)] border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-[calc(100vw-4rem)]"
-    >
-      <Dialog.Title class="sr-only">{m.text || 'Photo'}</Dialog.Title>
-      <div class="relative">
-        <img src={mediaUrl} alt={m.text || 'Photo'} class="max-h-[85dvh] max-w-full rounded-lg object-contain" />
-        <Dialog.Close
-          class="absolute top-2 right-2 grid size-9 place-items-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
-          aria-label="Close"
-        >
-          <X class="size-5" />
-        </Dialog.Close>
-      </div>
-      {#if m.text}
-        <p class="mt-2 text-center text-sm text-white/90">{m.text}</p>
-      {/if}
-    </Dialog.Content>
-  </Dialog.Root>
+  <PhotoViewer
+    bind:open={viewing}
+    src={mediaUrl}
+    title={m.from_me ? 'You' : wamSenderName(m)}
+    subtitle={new Date(m.timestamp).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+    caption={m.text}
+  />
 {/if}

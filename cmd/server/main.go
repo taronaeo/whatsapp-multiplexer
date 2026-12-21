@@ -19,6 +19,7 @@ import (
 	"github.com/taronaeo/whatsapp-multiplexer/internal/config"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/core"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/hooks"
+	"github.com/taronaeo/whatsapp-multiplexer/internal/push"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/scheduler"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/store"
 	"github.com/taronaeo/whatsapp-multiplexer/internal/wa"
@@ -68,10 +69,30 @@ func wamRun(cfgPath string) error {
 	hub := api.WamNewHub(log)
 
 	wa.WamSetDeviceInfo(cfg.WhatsApp.DeviceName, cfg.WhatsApp.Platform)
-	waClient, err := wa.WamNew(ctx, st.DB, st, auditor, hub, log)
+	storedKey, err := st.WamPushKey(ctx, push.WamNewKey)
 	if err != nil {
 		return err
 	}
+	pushKey, err := push.WamParseKey(storedKey)
+	if err != nil {
+		return err
+	}
+	// Push services want a contact for the sender; the site's address does.
+	notifier := &push.WamNotifier{Next: hub, Store: st, Key: pushKey, Subject: cfg.Server.PublicURL, Log: log.With("component", "push"),
+		Allowed: func(ctx context.Context, email string) bool {
+			if auth.WamIsAllowed(cfg.Authz, email) {
+				return true
+			}
+			ok, err := st.WamIsEmailAllowed(ctx, auth.WamNormEmail(email))
+			return err == nil && ok
+		},
+	}
+	waClient, err := wa.WamNew(ctx, st.DB, st, auditor, notifier, log)
+	if err != nil {
+		return err
+	}
+	notifier.NameChats = waClient.WamNameChats
+	notifier.WamStart(ctx)
 
 	dispatcher := hooks.WamNewDispatcher(waClient, auditor, hub, log,
 		cfg.Hooks.Workers, cfg.Hooks.QueueSize, time.Duration(cfg.Hooks.TimeoutMS)*time.Millisecond)
@@ -89,6 +110,7 @@ func wamRun(cfgPath string) error {
 	authn := auth.WamNewAuth(cfg, st, auditor, log)
 	srv := api.WamNewServer(cfg, st, auditor, authn, waClient, hub, web.WamDist(), log)
 	srv.WamLoadIcon(ctx)
+	srv.WamSetPushKey(pushKey.Public)
 	srv.WamSetHooks(dispatcher, hookEnv)
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.Listen,

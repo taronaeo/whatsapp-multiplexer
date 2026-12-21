@@ -2,7 +2,9 @@
   import Sparkles from '@lucide/svelte/icons/sparkles';
   // A shared file, like WhatsApp: first-page preview (when the sender's app
   // made one), then the file name with pages, size and type. Tapping downloads.
+  import PdfViewer from './PdfViewer.svelte';
   let { m, url = '' } = $props();
+  let viewing = $state(false);
 
   const doc = $derived(m.document || {});
   const name = $derived(doc.name || m.text || 'Document');
@@ -14,11 +16,14 @@
   const colors = { pdf: 'bg-red-600', doc: 'bg-blue-600', docx: 'bg-blue-600', xls: 'bg-green-600', xlsx: 'bg-green-600', csv: 'bg-green-600', ppt: 'bg-orange-600', pptx: 'bg-orange-600' };
 </script>
 
+<!-- A PDF opens in the viewer; other files download. -->
 <svelte:element
-  this={url ? 'a' : 'div'}
-  href={url ? `${url}?download=1` : undefined}
-  download={url ? name : undefined}
-  class="-mx-[9px] mt-0.5 block w-[294px] max-w-[calc(100%+18px)] overflow-hidden rounded-[15px] first:-mt-[3px] bg-foreground/5 no-underline {url ? 'hover:bg-foreground/10' : ''}"
+  this={!url ? 'div' : ext === 'pdf' ? 'button' : 'a'}
+  type={url && ext === 'pdf' ? 'button' : undefined}
+  href={url && ext !== 'pdf' ? `${url}?download=1` : undefined}
+  download={url && ext !== 'pdf' ? name : undefined}
+  onclick={url && ext === 'pdf' ? () => (viewing = true) : undefined}
+  class="-mx-[9px] mt-0.5 block text-left w-[294px] max-w-[calc(100%+18px)] overflow-hidden rounded-[15px] first:-mt-[3px] bg-foreground/5 no-underline {url ? 'hover:bg-foreground/10' : ''}"
 >
   {#if doc.thumb}
     <img src={doc.thumb} alt="" class="h-24 w-full bg-white object-cover object-top" />
@@ -37,3 +42,7 @@
     </span>
   {/if}
 </svelte:element>
+
+{#if url && ext === 'pdf'}
+  <PdfViewer bind:open={viewing} {url} {name} />
+{/if}

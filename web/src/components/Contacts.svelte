@@ -22,7 +22,6 @@
   import ListDialog from './ListDialog.svelte';
   import BroadcastDialog from './BroadcastDialog.svelte';
   import Megaphone from '@lucide/svelte/icons/megaphone';
-  import Send from '@lucide/svelte/icons/send';
   import Plus from '@lucide/svelte/icons/plus';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import Circle from '@lucide/svelte/icons/circle';
@@ -182,14 +181,16 @@
       <ul class="mb-2 md:max-w-3xl {selecting ? 'pointer-events-none opacity-40' : ''}" inert={selecting}>
         {#each wamState.lists as l (l.id)}
           <li class="flex items-center rounded-xl transition-colors hover:bg-muted/60">
-            <button class="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5 text-left" onclick={() => (isAdmin ? wamEditList(l) : (sendingTo = l))}>
+            <button class="flex min-w-0 flex-1 items-center gap-3 px-2 py-2.5 text-left" aria-label="Message {l.name}" onclick={() => (sendingTo = l)}>
               <span class="grid size-12 shrink-0 place-items-center rounded-full bg-brand-soft text-brand-text"><Megaphone class="size-5" /></span>
               <span class="min-w-0 flex-1">
                 <span class="block truncate font-medium">{l.name}</span>
                 <span class="block text-sm text-muted-foreground">{l.members.length} {l.members.length === 1 ? 'contact' : 'contacts'}</span>
               </span>
             </button>
-            <Button variant="ghost" size="icon-lg" class="mr-1 rounded-full text-brand-text" aria-label="Message {l.name}" onclick={() => (sendingTo = l)}><Send class="size-5" /></Button>
+            {#if isAdmin}
+              <Button variant="ghost" size="icon-lg" class="mr-1 rounded-full text-brand-text" aria-label="Edit {l.name}" onclick={() => wamEditList(l)}><Pencil class="size-5" /></Button>
+            {/if}
           </li>
         {/each}
         {#if isAdmin}

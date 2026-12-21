@@ -28,7 +28,7 @@ export function wamJidLabel(jid) {
 }
 
 // A sample CSV that the importer accepts, offered as a download.
-export const WAM_CONTACTS_TEMPLATE = 'name,phone,notes\r\nJane Tan,+65 9123 4567,Prefers mornings\r\n';
+export const WAM_CONTACTS_TEMPLATE = 'name,phone,list,notes\r\nJane Tan,+65 9123 4567,,Prefers mornings\r\n';
 
 export function wamInitials(name) {
   const parts = (name || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/);
@@ -109,3 +109,7 @@ export function wamTextParts(text, mentions) {
   if (last < text.length) parts.push({ text: text.slice(last) });
   return parts;
 }
+
+// The full-screen viewers' round buttons: the chat header's glass pill, on black.
+export const WAM_VIEWER_BUTTON =
+  'grid size-12 place-items-center rounded-full border border-white/10 bg-white/10 shadow-[0_6px_24px_-8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-xl backdrop-saturate-150 hover:bg-white/20';

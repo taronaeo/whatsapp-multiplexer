@@ -119,6 +119,9 @@ func (f *wamFakeWA) WamChatPhoto(_ context.Context, jid string) ([]byte, error) 
 	}
 	return nil, wa.WamErrNoPhoto
 }
+func (f *wamFakeWA) WamChatPhotoFull(ctx context.Context, jid string) ([]byte, error) {
+	return f.WamChatPhoto(ctx, jid)
+}
 func (f *wamFakeWA) WamStartPairing(context.Context, core.WamActor) error { return nil }
 func (f *wamFakeWA) WamPairPhone(context.Context, core.WamActor, string) (string, error) {
 	return "ABCD-1234", nil
@@ -587,5 +590,17 @@ func TestWamChatInfoAndMedia(t *testing.T) {
 		if r.Code != 200 || strings.Contains(r.Body.String(), "attendance") != want {
 			t.Fatalf("search %q = %d %s", q, r.Code, r.Body.String())
 		}
+	}
+}
+
+func TestWamPDFPreviewRejectsBadPage(t *testing.T) {
+	h, _, _ := wamSetup(t)
+	for _, n := range []string{"0", "51", "x"} {
+		if r := wamDo(h, "GET", "/api/chats/1%40s.whatsapp.net/messages/a/pdf/"+n, "user", "", false); r.Code != 404 {
+			t.Errorf("page %s = %d", n, r.Code)
+		}
+	}
+	if r := wamDo(h, "GET", "/api/chats/1%40s.whatsapp.net/messages/a/pdf", "", "", false); r.Code != 401 {
+		t.Errorf("signed out = %d", r.Code)
 	}
 }

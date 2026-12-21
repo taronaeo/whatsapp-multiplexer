@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -40,6 +41,7 @@ var wamHeaderAliases = map[string]string{
 	"contactnumber": "phone", "msisdn": "phone", "cell": "phone", "cellphone": "phone",
 	"name": "name", "fullname": "name", "displayname": "name", "contactname": "name",
 	"firstname": "first", "givenname": "first", "lastname": "last", "surname": "last", "familyname": "last",
+	"list": "list", "lists": "list", "broadcastlist": "list",
 	"notes": "notes", "note": "notes", "remarks": "notes", "comment": "notes", "comments": "notes",
 }
 
@@ -125,7 +127,19 @@ func WamParseCSV(r io.Reader) ([]core.WamContact, []WamRowError, error) {
 			skipped = append(skipped, WamRowError{Line: line, Reason: err.Error()})
 			continue
 		}
+		// Several lists go in one cell, separated by ";".
+		for _, l := range strings.Split(get(rec, "list"), ";") {
+			if l = strings.TrimSpace(l); l != "" {
+				c.Lists = append(c.Lists, l)
+			}
+		}
 		if prev, dup := seen[c.JID]; dup {
+			// The same person on another row may be there to join another list.
+			if len(c.Lists) > 0 {
+				i := slices.IndexFunc(out, func(o core.WamContact) bool { return o.JID == c.JID })
+				out[i].Lists = append(out[i].Lists, c.Lists...)
+				continue
+			}
 			skipped = append(skipped, WamRowError{Line: line, Reason: fmt.Sprintf("duplicate phone +%s (first seen on line %d)", c.Phone, prev)})
 			continue
 		}

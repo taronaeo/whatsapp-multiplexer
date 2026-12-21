@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,6 +44,7 @@ type WamMessenger interface {
 	WamProfile(ctx context.Context) (wa.WamProfile, error)
 	WamProfilePhoto(ctx context.Context) ([]byte, error)
 	WamChatPhoto(ctx context.Context, chat string) ([]byte, error)
+	WamChatPhotoFull(ctx context.Context, chat string) ([]byte, error)
 	WamMedia(ctx context.Context, chat, id string) ([]byte, string, string, error)
 	WamSendMedia(ctx context.Context, actor core.WamActor, chat, caption, quotedID string, att core.WamAttachment) (*core.WamMessage, error)
 	WamSendPoll(ctx context.Context, actor core.WamActor, chat, question string, options []string, multiple bool) (*core.WamMessage, error)
@@ -78,6 +80,7 @@ type WamServer struct {
 	static  fs.FS
 	log     *slog.Logger
 	hooks   WamHookManager
+	pushKey string // VAPID public key
 	hookEnv hooks.WamHookEnv
 	icons   atomic.Pointer[wamIconSet] // the org's icons, once loaded
 }
@@ -135,6 +138,11 @@ func (s *WamServer) WamHandler() http.Handler {
 	mux.Handle("GET /api/chats/{jid}/photo", s.wamUser(s.wamChatPhoto))
 	mux.Handle("GET /api/chats/{jid}/messages/{id}/media", s.wamUser(s.wamMessageMedia))
 
+	mux.Handle("GET /api/push", s.wamUser(s.wamPushInfo))
+	mux.Handle("POST /api/push", s.wamUser(s.wamPushSubscribe))
+	mux.Handle("DELETE /api/push", s.wamUser(s.wamPushUnsubscribe))
+	mux.Handle("GET /api/chats/{jid}/messages/{id}/pdf", s.wamUser(s.wamPDFInfo))
+	mux.Handle("GET /api/chats/{jid}/messages/{id}/pdf/{page}", s.wamUser(s.wamPDFPageImage))
 	mux.Handle("GET /api/contacts", s.wamUser(s.wamListContacts))
 	mux.Handle("GET /api/lists", s.wamUser(s.wamListLists))
 	mux.Handle("POST /api/lists", s.wamAdmin(s.wamSaveList))
@@ -494,7 +502,13 @@ func (s *WamServer) wamWAProfilePhoto(w http.ResponseWriter, r *http.Request, _ 
 // wamChatPhoto serves a chat's profile photo thumbnail, or 404 when there is none.
 func (s *WamServer) wamChatPhoto(w http.ResponseWriter, r *http.Request, _ *auth.WamUser) {
 	jid, _ := url.PathUnescape(r.PathValue("jid"))
-	photo, err := s.wa.WamChatPhoto(r.Context(), jid)
+	var photo []byte
+	var err error
+	if r.URL.Query().Get("full") != "" {
+		photo, err = s.wa.WamChatPhotoFull(r.Context(), jid)
+	} else {
+		photo, err = s.wa.WamChatPhoto(r.Context(), jid)
+	}
 	if err != nil {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 		http.NotFound(w, r)
@@ -1071,7 +1085,13 @@ func (s *WamServer) wamImportContacts(w http.ResponseWriter, r *http.Request, u 
 		wamError(w, http.StatusInternalServerError, "import failed")
 		return
 	}
-	out := map[string]any{"created": res.Created, "updated": res.Updated, "skipped": skipped, "dry_run": dryRun}
+	lists, err := s.wamPlanLists(r.Context(), list)
+	if err != nil {
+		wamError(w, http.StatusInternalServerError, "import failed")
+		return
+	}
+	out := map[string]any{"created": res.Created, "updated": res.Updated, "skipped": skipped, "dry_run": dryRun,
+		"list_added": lists.Added, "list_missing": lists.Missing, "list_full": lists.Full}
 	if dryRun {
 		preview := list
 		if len(preview) > 5 {
@@ -1083,6 +1103,17 @@ func (s *WamServer) wamImportContacts(w http.ResponseWriter, r *http.Request, u 
 			"created": res.Created, "updated": res.Updated, "skipped": len(skipped),
 		})
 		s.hub.WamPublish(core.WamEvent{Type: core.WamEvtContactsUpdated})
+		for _, l := range lists.changed {
+			slices.Sort(l.Members)
+			if err := s.store.WamSaveList(r.Context(), l, u.WamActor().WamString()); err != nil {
+				wamError(w, http.StatusInternalServerError, "contacts were imported, but updating a broadcast list failed")
+				return
+			}
+			_ = s.auditor.WamWrite(r.Context(), u.WamActor(), "list.saved", strconv.FormatInt(l.ID, 10), map[string]any{"name": l.Name, "members": l.Members})
+		}
+		if len(lists.changed) > 0 {
+			s.hub.WamPublish(core.WamEvent{Type: core.WamEvtListsUpdated})
+		}
 	}
 	wamJSON(w, http.StatusOK, out)
 }

@@ -91,6 +91,53 @@ func (s *WamServer) wamDeleteList(w http.ResponseWriter, r *http.Request, u *aut
 	wamJSON(w, http.StatusOK, map[string]any{})
 }
 
+// wamImportedLists is what an import does to broadcast lists.
+type wamImportedLists struct {
+	changed []*core.WamList
+	Added   int      `json:"list_added"`   // memberships added
+	Missing []string `json:"list_missing"` // names with no such list
+	Full    []string `json:"list_full"`    // lists that cannot take everyone
+}
+
+// wamPlanLists works out which imported contacts join which existing lists.
+// Names match regardless of case; importing never removes anyone.
+func (s *WamServer) wamPlanLists(ctx context.Context, rows []core.WamContact) (wamImportedLists, error) {
+	out := wamImportedLists{Missing: []string{}, Full: []string{}}
+	lists, err := s.store.WamLists(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range rows {
+		for _, name := range c.Lists {
+			found := false
+			for _, l := range lists {
+				if !strings.EqualFold(l.Name, name) {
+					continue
+				}
+				found = true
+				switch {
+				case slices.Contains(l.Members, c.JID):
+				case len(l.Members) >= wamListMaxMembers:
+					if !slices.Contains(out.Full, l.Name) {
+						out.Full = append(out.Full, l.Name)
+					}
+				default:
+					l.Members = append(l.Members, c.JID)
+					out.Added++
+					if !slices.Contains(out.changed, l) {
+						out.changed = append(out.changed, l)
+					}
+				}
+				break
+			}
+			if !found && !slices.ContainsFunc(out.Missing, func(m string) bool { return strings.EqualFold(m, name) }) {
+				out.Missing = append(out.Missing, name)
+			}
+		}
+	}
+	return out, nil
+}
+
 var wamPlaceholder = regexp.MustCompile(`%[A-Z_]+%`)
 
 // wamPersonalise fills a list message's placeholders for each member. It fails

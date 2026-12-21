@@ -5,7 +5,8 @@
   import Lock from '@lucide/svelte/icons/lock';
   import { Toaster } from '$lib/components/ui/sonner/index.js';
   import * as Tooltip from '$lib/components/ui/tooltip/index.js';
-  import { wamState, wamLoadChats, wamLoadContacts, wamLoadProfile, wamMarkActiveRead } from '$lib/state.svelte.js';
+  import { wamPushResume } from '$lib/push.js';
+  import { wamState, wamOpenChat, wamLoadChats, wamLoadContacts, wamLoadProfile, wamMarkActiveRead } from '$lib/state.svelte.js';
   import { wamFetchMe, wamFetchPublicConfig, wamFetchWAStatus } from '$lib/api.js';
   import { wamConnectSocket } from '$lib/socket.js';
   import { cn } from '$lib/utils.js';
@@ -39,6 +40,19 @@
         wamFetchWAStatus().then((s) => (wamState.waStatus = s)),
       ]);
       wamConnectSocket();
+      wamPushResume().catch(() => {});
+      // Tapping a notification opens its chat, whether or not the app was running.
+      const wamShowChat = (jid) => {
+        if (!jid) return;
+        wamState.view = 'chats';
+        wamOpenChat(jid).catch(() => {});
+      };
+      navigator.serviceWorker?.addEventListener('message', (e) => e.data?.type === 'wam-open-chat' && wamShowChat(e.data.chat));
+      const fromNotification = new URLSearchParams(location.search).get('chat');
+      if (fromNotification) {
+        history.replaceState(null, '', location.pathname);
+        wamShowChat(fromNotification);
+      }
       if (wamState.me.is_admin && wamState.waStatus?.state === 'unpaired') {
         wamState.view = 'settings';
       }
@@ -49,7 +63,7 @@
 
 <svelte:window onfocus={wamMarkActiveRead} />
 <ModeWatcher />
-<Toaster position="top-center" richColors closeButton />
+<Toaster position="bottom-center" offset={{ bottom: 88 }} mobileOffset={{ bottom: 88 }} />
 
 <Tooltip.Provider delayDuration={300}>
   {#if loading}

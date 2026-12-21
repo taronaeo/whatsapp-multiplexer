@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +49,21 @@ func TestWamBroadcastLists(t *testing.T) {
 	all, _ := st.WamListScheduled(context.Background(), "6590000001@s.whatsapp.net")
 	if len(all) != 2 || all[1].Text != "Hi Bob (Bob Lim, +6590000001), 50% off" {
 		t.Fatalf("personalised = %+v", all)
+	}
+	// Import: list names match regardless of case; unknown ones are reported.
+	csv := "name,phone,list,notes\nDan,+65 9000 0003,volunteers;Nope,\n"
+	r := wamDo(h, "POST", "/api/contacts/import?dry_run=1", "admin", csv, true)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"list_added":1`) || !strings.Contains(r.Body.String(), `"list_missing":["Nope"]`) {
+		t.Fatalf("dry run = %d %s", r.Code, r.Body)
+	}
+	if l, _ := st.WamGetList(context.Background(), 1); len(l.Members) != 2 {
+		t.Fatalf("dry run changed the list: %v", l.Members)
+	}
+	if r := wamDo(h, "POST", "/api/contacts/import", "admin", csv, true); r.Code != 200 {
+		t.Fatalf("import = %d %s", r.Code, r.Body)
+	}
+	if l, _ := st.WamGetList(context.Background(), 1); len(l.Members) != 3 {
+		t.Fatalf("members = %v", l.Members)
 	}
 	if r := wamDo(h, "DELETE", "/api/lists/1", "admin", "", true); r.Code != 200 {
 		t.Fatalf("delete = %d", r.Code)
